@@ -24,8 +24,26 @@ Type `Batman` in the popup, and SEQTA's `Good morning, Luke` becomes
 
 It swaps the full name first (`Luke Smith` → `Batman`), then the
 `Smith, Luke` order some lists use, then the bare first name (which is what
-the greeting shows). Turning it off or clearing the name reloads your SEQTA
+the greeting shows), then a bare last name on its own — even when the name
+you chose is a single word. Turning it off or clearing the name reloads your SEQTA
 tabs so your real name comes straight back.
+
+## DMs / Messages
+
+DM pages don't show the homepage greeting, so v1.0 could miss names there.
+v1.1 fixes that:
+
+- The name detected on the homepage is saved, so it carries over to the
+  Messages page — open the homepage once after installing, then open DMs.
+- A last name mentioned on its own in a message ("Smith") is now swapped
+  too, even if your chosen name is just one word.
+- The swap also covers names in `title` / `aria-label` attributes (sender
+  names in message lists) and inside shadow DOM.
+- **Another person's name:** a DM shows the *other* person's name, not
+  yours, so your pair alone won't change it. Use the **Also replace in
+  DMs** section in the popup — put their name as SEQTA shows it in
+  "Their name", and what to show instead in "Show them as". That pair is
+  only stored in your browser, same as yours.
 
 ## Install (load unpacked)
 
