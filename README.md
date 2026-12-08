@@ -52,6 +52,14 @@ re-joined and swapped. One exception: a very short bare surname on its
 own (e.g. "Ho") stays case-sensitive, so the ordinary word "ho" doesn't
 get swapped — the full name as a phrase is still case-insensitive.
 
+v1.3 fixes the name swapping everywhere *except* the message body:
+a message body in SEQTA is rendered in a separate frame
+(about:blank / srcdoc / blob, as email-style bodies are), and Chrome
+does not inject a content script into those frames unless the manifest
+says `match_about_blank` and `match_origin_as_fallback`. v1.3 adds
+both, and the parent page also reaches into any same-origin iframe it
+can and swaps + watches it directly.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:

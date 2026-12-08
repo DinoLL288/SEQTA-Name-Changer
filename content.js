@@ -1,4 +1,4 @@
-// SEQTA Name Changer — content script (v1.2.0)
+// SEQTA Name Changer — content script (v1.3.0)
 // Watches SEQTA Learn pages (including the homepage / greeting injected
 // by BetterSEQTA+, and the Messages / DM pages) and swaps every display
 // of your student name — and, optionally, a second person's name — for
@@ -18,6 +18,16 @@
 //   name split across two spans/nodes ("Charlotte" in one, "Ho…" in the
 //   next) never matched a single text node. v1.2 matches names
 //   case-insensitively and re-joins split names across nodes.
+// v1.3 — "Charlotte Ho" -> "Charlotte Chen" swapped everywhere *except*
+//   the message body itself. The body is the giveaway: headers, lists
+//   and sender lines are in the main page, but a message body in SEQTA
+//   is rendered in a separate frame (about:blank / srcdoc / blob, as
+//   email-style bodies are). Chrome does not inject a content script
+//   into those frames unless the manifest says match_about_blank and
+//   match_origin_as_fallback — v1.2 didn't, so the script never ran in
+//   the body frame at all. v1.3 adds both flags, and the parent page
+//   also reaches into any same-origin iframe it can and swaps + watches
+//   it directly, so a body loaded later still gets swapped.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -177,7 +187,8 @@ function replaceSplitNames(root, rules, pairs) {
     const lower = text.toLowerCase();
     if (!pairs.some((p) => lower.includes(p.original.toLowerCase()))) continue;
 
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    const ownerDoc = el.ownerDocument || document;
+    const walker = ownerDoc.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         const parent = node.parentElement;
         if (!parent) return NodeFilter.FILTER_REJECT;
@@ -198,14 +209,55 @@ function replaceSplitNames(root, rules, pairs) {
   }
 }
 
+// Message bodies in SEQTA are rendered in a frame (about:blank / srcdoc
+// / blob email-style body). The manifest flags let Chrome inject this
+// script into those frames directly, but as a second route the parent
+// page also reaches into any same-origin iframe it can, swaps the names
+// there, and watches that frame for later changes. Cross-origin or
+// sandboxed frames throw on access — those rely on the injection flags.
+const observedIframes = new WeakSet();
+
+function processIframes(rules, pairs) {
+  if (!document.querySelectorAll) return;
+  for (const iframe of document.querySelectorAll("iframe")) {
+    let doc;
+    try {
+      doc = iframe.contentDocument;
+    } catch (_) {
+      continue;
+    }
+    if (!doc || !doc.body) continue;
+    try {
+      replaceInRoot(doc, rules, pairs);
+    } catch (_) {
+      /* frame went away / is not readable — skip it */
+    }
+    if (observedIframes.has(iframe)) continue;
+    observedIframes.add(iframe);
+    try {
+      iframe.addEventListener("load", () => scheduleReplace());
+      new MutationObserver(() => scheduleReplace()).observe(doc.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    } catch (_) {
+      /* observing this frame is not allowed — injection handles it */
+    }
+  }
+}
+
 // Walk a root (document or shadow root), including any nested shadow roots,
 // swapping text nodes and name-bearing attributes.
 function replaceInRoot(root, rules, pairs) {
   if (!root) return;
-  // createTreeWalker lives on Document, not on a shadow root (a
-  // DocumentFragment), so always call it on document with this root.
-  const walker = document.createTreeWalker
-    ? document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+  // createTreeWalker lives on a Document, not on a shadow root (a
+  // DocumentFragment), so use the owning document — the main one for
+  // normal nodes, the frame's own document for iframe content (a
+  // Document root is its own owner).
+  const ownerDoc = root.nodeType === 9 ? root : root.ownerDocument || document;
+  const walker = ownerDoc.createTreeWalker
+    ? ownerDoc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
         acceptNode(node) {
           const parent = node.parentElement;
           if (!parent) return NodeFilter.FILTER_REJECT;
@@ -255,6 +307,8 @@ function replaceAll() {
   }
   if (!document.body) return;
   replaceInRoot(document, rules, buildPairs());
+  // Message bodies live in frames — swap those too (see processIframes).
+  processIframes(rules, buildPairs());
 }
 
 function scheduleReplace() {
