@@ -1,4 +1,4 @@
-// SEQTA Name Changer — content script (v1.1.0)
+// SEQTA Name Changer — content script (v1.2.0)
 // Watches SEQTA Learn pages (including the homepage / greeting injected
 // by BetterSEQTA+, and the Messages / DM pages) and swaps every display
 // of your student name — and, optionally, a second person's name — for
@@ -6,11 +6,18 @@
 // names live in chrome.storage.sync on your own browser, and the swap is
 // visual only — your SEQTA record is untouched.
 //
-// Why DMs needed a fix (v1.0): DM pages have no "Good morning, …"
-// greeting to auto-detect your name from, a message can mention just a
-// last name on its own, and a DM from someone else shows *their* name,
-// which the main pair never touched. v1.1 fixes the first two and adds
-// an optional second pair for the other person's name.
+// Why DMs needed fixes:
+// v1.0 — DM pages have no "Good morning, …" greeting to auto-detect your
+//   name from, a message can mention just a last name on its own, and a
+//   DM from someone else shows *their* name, which the main pair never
+//   touched. v1.1 fixed those and added a second pair for the other
+//   person's name.
+// v1.2 — a message like "in regards to Charlotte Ho …" still slipped
+//   through. Two reasons: v1.1 matching was case-sensitive, so a name
+//   typed lowercase in a message ("charlotte ho") never matched, and a
+//   name split across two spans/nodes ("Charlotte" in one, "Ho…" in the
+//   next) never matched a single text node. v1.2 matches names
+//   case-insensitively and re-joins split names across nodes.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -88,31 +95,52 @@ function rulesForPair(original, display) {
   const d = splitName(display);
   const rules = [];
 
+  // Names in DM messages are typed by people, so they are often
+  // lowercase ("in regards to charlotte ho …"). Match case-insensitively
+  // and always show the display name in the case you typed it.
+  // Exception: a very short bare surname (e.g. "Ho", 2 letters) stays
+  // case-sensitive on its own, so the ordinary word "ho" in a message
+  // doesn't get swapped — the full name above is case-insensitive,
+  // so "charlotte ho" as a phrase is still caught.
+  const bareLastFlags = o.last && o.last.length >= 4 ? "gi" : "g";
+
   // Full name first, so "Luke Smith" is swapped before the bare first name.
-  rules.push([new RegExp(`\\b${escapeRegExp(original)}\\b`, "g"), display]);
+  rules.push([new RegExp(`\\b${escapeRegExp(original)}\\b`, "gi"), display]);
   // Possessive full name, before the bare-name rules below.
-  rules.push([new RegExp(`\\b${escapeRegExp(original)}'s\\b`, "g"), `${display}'s`]);
+  rules.push([new RegExp(`\\b${escapeRegExp(original)}'s\\b`, "gi"), `${display}'s`]);
   if (o.first && o.last) {
     // "Smith, Luke" order, as some SEQTA lists show it.
     const reversedDisplay = d.last ? `${d.last}, ${d.first}` : display;
-    rules.push([new RegExp(`\\b${escapeRegExp(o.last)},\\s*${escapeRegExp(o.first)}\\b`, "g"), reversedDisplay]);
+    rules.push([new RegExp(`\\b${escapeRegExp(o.last)},\\s*${escapeRegExp(o.first)}\\b`, "gi"), reversedDisplay]);
     // Possessive: "Luke's" -> "Batman's"
-    rules.push([new RegExp(`\\b${escapeRegExp(o.first)}'s\\b`, "g"), `${d.first}'s`]);
+    rules.push([new RegExp(`\\b${escapeRegExp(o.first)}'s\\b`, "gi"), `${d.first}'s`]);
   }
   // Bare first name, whole word only. This is what catches the
   // BetterSEQTA+ greeting ("Good morning, Luke") when only the first
   // name is shown. It runs after the full-name rule above.
   if (o.first) {
-    rules.push([new RegExp(`\\b${escapeRegExp(o.first)}\\b`, "g"), d.first]);
+    rules.push([new RegExp(`\\b${escapeRegExp(o.first)}\\b`, "gi"), d.first]);
   }
   // Bare last name on its own — the DM case: a message can mention just
   // "Smith". Use the display surname when there is one, otherwise the
   // display name itself (e.g. display "Batman" -> "Smith" becomes "Batman").
   // This was missing in v1.0 when the display name was a single word.
   if (o.last) {
-    rules.push([new RegExp(`\\b${escapeRegExp(o.last)}\\b`, "g"), d.last || d.first]);
+    rules.push([new RegExp(`\\b${escapeRegExp(o.last)}\\b`, bareLastFlags), d.last || d.first]);
   }
   return rules;
+}
+
+function buildPairs() {
+  const pairs = [];
+  const mainOriginal = (settings.originalName || settings.detectedName || "").trim();
+  if (mainOriginal && settings.displayName.trim()) {
+    pairs.push({ original: mainOriginal, display: settings.displayName.trim() });
+  }
+  if (settings.extraOriginal.trim() && settings.extraDisplay.trim()) {
+    pairs.push({ original: settings.extraOriginal.trim(), display: settings.extraDisplay.trim() });
+  }
+  return pairs;
 }
 
 function buildReplacements() {
@@ -132,9 +160,47 @@ function replaceInText(text, rules) {
   return out;
 }
 
+// A name can be split across nodes/spans by SEQTA's rendering, e.g.
+// <span>Charlotte</span><span> Ho…</span> in a DM bubble, so no single
+// text node contains the full name. After the single-node pass, look for
+// elements whose combined text still contains a full name, join their
+// descendant text nodes, swap there, and put the result back in the
+// first node. Deepest elements first, so an inner bubble is fixed
+// before its outer container is checked.
+function replaceSplitNames(root, rules, pairs) {
+  if (!root || !root.querySelectorAll || !pairs.length) return;
+  const elements = Array.from(root.querySelectorAll("*")).reverse();
+  for (const el of elements) {
+    if (el.closest("script, style, textarea, input")) continue;
+    const text = el.textContent || "";
+    if (text.length > 600 || !text.trim()) continue;
+    const lower = text.toLowerCase();
+    if (!pairs.some((p) => lower.includes(p.original.toLowerCase()))) continue;
+
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const parent = node.parentElement;
+        if (!parent) return NodeFilter.FILTER_REJECT;
+        if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT"].includes(parent.tagName)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    if (nodes.length < 2) continue;
+    const joined = nodes.map((n) => n.nodeValue).join("");
+    const next = replaceInText(joined, rules);
+    if (next === joined) continue;
+    nodes[0].nodeValue = next;
+    for (let i = 1; i < nodes.length; i++) nodes[i].nodeValue = "";
+  }
+}
+
 // Walk a root (document or shadow root), including any nested shadow roots,
 // swapping text nodes and name-bearing attributes.
-function replaceInRoot(root, rules) {
+function replaceInRoot(root, rules, pairs) {
   if (!root) return;
   // createTreeWalker lives on Document, not on a shadow root (a
   // DocumentFragment), so always call it on document with this root.
@@ -171,9 +237,11 @@ function replaceInRoot(root, rules) {
       if (next !== value) el.setAttribute(attr, next);
     }
     // Recurse into shadow DOM (SEQTA / BetterSEQTA+ components can use it).
-    if (el.shadowRoot) replaceInRoot(el.shadowRoot, rules);
+    if (el.shadowRoot) replaceInRoot(el.shadowRoot, rules, pairs);
   }
-  if (root.shadowRoot) replaceInRoot(root.shadowRoot, rules);
+  if (root.shadowRoot) replaceInRoot(root.shadowRoot, rules, pairs);
+
+  replaceSplitNames(root, rules, pairs);
 }
 
 function replaceAll() {
@@ -186,7 +254,7 @@ function replaceAll() {
     if (next !== document.title) document.title = next;
   }
   if (!document.body) return;
-  replaceInRoot(document, rules);
+  replaceInRoot(document, rules, buildPairs());
 }
 
 function scheduleReplace() {

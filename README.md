@@ -45,6 +45,13 @@ v1.1 fixes that:
   "Their name", and what to show instead in "Show them as". That pair is
   only stored in your browser, same as yours.
 
+v1.2 fixes a message like "in regards to Charlotte Ho …" slipping through:
+matching is now case-insensitive, so a name typed lowercase in a message
+is swapped, and names split across two spans/nodes in a DM bubble are
+re-joined and swapped. One exception: a very short bare surname on its
+own (e.g. "Ho") stays case-sensitive, so the ordinary word "ho" doesn't
+get swapped — the full name as a phrase is still case-insensitive.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:
