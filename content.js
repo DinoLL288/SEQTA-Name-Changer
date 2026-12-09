@@ -1,4 +1,4 @@
-// SEQTA Name Changer — content script (v1.3.0)
+// SEQTA Name Changer — content script (v1.4.0)
 // Watches SEQTA Learn pages (including the homepage / greeting injected
 // by BetterSEQTA+, and the Messages / DM pages) and swaps every display
 // of your student name — and, optionally, a second person's name — for
@@ -28,6 +28,15 @@
 //   the body frame at all. v1.3 adds both flags, and the parent page
 //   also reaches into any same-origin iframe it can and swaps + watches
 //   it directly, so a body loaded later still gets swapped.
+// v1.4 — NEVER touch a message composer. The swap is meant to be visual
+//   only — what Luke sees, not what anyone else receives — but SEQTA's
+//   composer is a rich-text (contenteditable) area, not a textarea, and
+//   v1.0–v1.3 had no guard for it. So typing "Luke Ligman" to sign off
+//   to a teacher was swapped in the composer itself to "Luke Chen
+//   Ligman", which is the text that would actually be sent. v1.4 skips
+//   every editable area: contenteditable, role="textbox", designMode
+//   documents, and composer iframes. Read-only message bodies, headers
+//   and lists are still swapped; anything Luke is typing is left alone.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -170,6 +179,43 @@ function replaceInText(text, rules) {
   return out;
 }
 
+// True if this element is something Luke is typing in — a rich-text
+// composer, a textbox, a form field — or sits inside one. Text in
+// those places is not just displayed, it is what gets SENT, so the
+// swap must never touch it. This is what v1.4 exists for: SEQTA's
+// composer is a contenteditable div, not a textarea, and the old
+// textarea/input-only guard let the swap rewrite a signature in the
+// message itself ("Luke Ligman" -> "Luke Chen Ligman" to a teacher).
+function isEditable(el) {
+  if (!el) return false;
+  try {
+    if (el.isContentEditable) return true;
+  } catch (_) {
+    /* property unavailable — fall through to the selector check */
+  }
+  if (["TEXTAREA", "INPUT", "SELECT"].includes(el.tagName)) return true;
+  if (el.closest) {
+    const hit = el.closest(
+      '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]',
+    );
+    if (hit) return true;
+  }
+  return false;
+}
+
+// True if a whole document is an editable composer (designMode on,
+// e.g. a rich-text editor iframe). The script must not run there at all.
+function isEditableDocument(doc) {
+  if (!doc) return false;
+  try {
+    if (doc.designMode === "on") return true;
+    if (doc.body && doc.body.isContentEditable) return true;
+  } catch (_) {
+    return false;
+  }
+  return false;
+}
+
 // A name can be split across nodes/spans by SEQTA's rendering, e.g.
 // <span>Charlotte</span><span> Ho…</span> in a DM bubble, so no single
 // text node contains the full name. After the single-node pass, look for
@@ -182,6 +228,7 @@ function replaceSplitNames(root, rules, pairs) {
   const elements = Array.from(root.querySelectorAll("*")).reverse();
   for (const el of elements) {
     if (el.closest("script, style, textarea, input")) continue;
+    if (isEditable(el)) continue;
     const text = el.textContent || "";
     if (text.length > 600 || !text.trim()) continue;
     const lower = text.toLowerCase();
@@ -192,6 +239,7 @@ function replaceSplitNames(root, rules, pairs) {
       acceptNode(node) {
         const parent = node.parentElement;
         if (!parent) return NodeFilter.FILTER_REJECT;
+        if (isEditable(parent)) return NodeFilter.FILTER_REJECT;
         if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT"].includes(parent.tagName)) {
           return NodeFilter.FILTER_REJECT;
         }
@@ -227,6 +275,9 @@ function processIframes(rules, pairs) {
       continue;
     }
     if (!doc || !doc.body) continue;
+    // A composer iframe (designMode / contenteditable body) is text
+    // Luke is typing to send — never touch it, even from the parent.
+    if (isEditableDocument(doc)) continue;
     try {
       replaceInRoot(doc, rules, pairs);
     } catch (_) {
@@ -262,6 +313,7 @@ function replaceInRoot(root, rules, pairs) {
           const parent = node.parentElement;
           if (!parent) return NodeFilter.FILTER_REJECT;
           // Don't rewrite what the user is typing, or scripts/styles.
+          if (isEditable(parent)) return NodeFilter.FILTER_REJECT;
           if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT"].includes(parent.tagName)) {
             return NodeFilter.FILTER_REJECT;
           }
@@ -282,6 +334,7 @@ function replaceInRoot(root, rules, pairs) {
   // e.g. title="Charlotte Smith" or aria-label="Message from Charlotte Smith".
   const query = root.querySelectorAll ? root.querySelectorAll("[title], [aria-label], [alt]") : [];
   for (const el of query) {
+    if (isEditable(el)) continue;
     for (const attr of ["title", "aria-label", "alt"]) {
       const value = el.getAttribute(attr);
       if (!value) continue;
@@ -298,6 +351,8 @@ function replaceInRoot(root, rules, pairs) {
 
 function replaceAll() {
   if (!settings.enabled) return;
+  // If this whole document is a composer (designMode), do nothing.
+  if (isEditableDocument(document)) return;
   const rules = buildReplacements();
   if (!rules.length) return;
 
@@ -331,6 +386,9 @@ async function loadSettings() {
 async function init() {
   await loadSettings();
   if (!document.body) return;
+  // A composer document (designMode on) is for typing, not viewing —
+  // the script has nothing to do here at all.
+  if (isEditableDocument(document)) return;
 
   // BetterSEQTA+ injects its greeting after SEQTA loads, and DM pages
   // have no greeting at all — the saved name from the homepage is what

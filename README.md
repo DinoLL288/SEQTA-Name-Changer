@@ -60,6 +60,16 @@ says `match_about_blank` and `match_origin_as_fallback`. v1.3 adds
 both, and the parent page also reaches into any same-origin iframe it
 can and swaps + watches it directly.
 
+v1.4 — NEVER touch a message composer. The swap is visual only:
+what you see, not what anyone else receives. But SEQTA's composer
+is a rich-text (contenteditable) area, not a textarea, and v1.0–v1.3
+had no guard for it — so typing your real name to sign off to a
+teacher was swapped in the composer itself to your chosen display
+name, which is the text that would actually be sent. v1.4 skips every
+editable area: contenteditable, role="textbox", designMode documents
+and composer iframes. Read-only message bodies, headers and lists are
+still swapped; anything you are typing is left exactly as you typed it.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:
