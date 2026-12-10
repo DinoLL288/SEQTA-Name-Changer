@@ -46,17 +46,17 @@ document.getElementById("save").addEventListener("click", async () => {
   const extraDisplay = extraDisplayEl.value.trim();
   if (enabledEl.checked && !displayName && !extraDisplay) {
     statusEl.textContent = "Type a name in “Show me as” first.";
-    statusEl.style.color = "#b3261e";
+    statusEl.style.color = "#f87171";
     return;
   }
   if (extraOriginal && !extraDisplay) {
     statusEl.textContent = "You filled in a second name — add what to show them as too.";
-    statusEl.style.color = "#b3261e";
+    statusEl.style.color = "#f87171";
     return;
   }
   if (extraDisplay && !extraOriginal) {
     statusEl.textContent = "You filled in “Show them as” — add their real name above it too.";
-    statusEl.style.color = "#b3261e";
+    statusEl.style.color = "#f87171";
     return;
   }
   settings = {
@@ -68,7 +68,7 @@ document.getElementById("save").addEventListener("click", async () => {
     enabled: enabledEl.checked,
   };
   await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
-  statusEl.style.color = "#2e7d32";
+  statusEl.style.color = "#4ade80";
   statusEl.textContent = settings.enabled
     ? "Done — SEQTA will now show the new name(s), including in DMs."
     : "Saved — changer is off, real names are showing.";
@@ -81,7 +81,7 @@ document.getElementById("reset").addEventListener("click", async () => {
   extraDisplayEl.value = "";
   enabledEl.checked = false;
   await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
-  statusEl.style.color = "#2e7d32";
+  statusEl.style.color = "#4ade80";
   statusEl.textContent = "Back to real names.";
   reloadSeqtaTabs();
 });
@@ -142,13 +142,13 @@ async function checkForUpdates() {
     return;
   }
   if (currentVersion && compareVersions(latest, currentVersion) > 0) {
-    updateStatusEl.style.color = "#2e7d32";
+    updateStatusEl.style.color = "#4ade80";
     updateStatusEl.textContent = `v${latest} is out — you're on v${currentVersion}.`;
     updateLinkEl.textContent = `Download v${latest}`;
     updateLinkEl.href = release.html_url || "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
     updateLinkEl.style.display = "inline";
   } else {
-    updateStatusEl.style.color = "#2e7d32";
+    updateStatusEl.style.color = "#4ade80";
     updateStatusEl.textContent = `You're on the latest version (v${currentVersion || latest}).`;
   }
 }

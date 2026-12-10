@@ -4,62 +4,85 @@
   <meta charset="utf-8">
   <style>
     * { box-sizing: border-box; }
-    body { width: 300px; margin: 0; padding: 14px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; color: #12212e; }
-    h1 { font-size: 16px; margin: 0 0 4px; }
-    p { margin: 0 0 12px; color: #5a6b7a; font-size: 13px; line-height: 1.45; }
+    body { width: 320px; margin: 0; padding: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; color: #f2f4f8; background: #0f1115; }
+    .wrap { padding: 16px; }
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+    .mark { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 10px; background: #1d4ed8; display: flex; align-items: center; justify-content: center; color: #fff; }
+    h1 { font-size: 16px; margin: 0; line-height: 1.25; }
+    .sub { margin: 0 0 12px; color: #8b93a3; font-size: 13px; line-height: 1.45; }
+    section { border-top: 1px solid #2a2f3a; padding-top: 12px; margin-top: 12px; }
+    h2 { font-size: 14px; margin: 0 0 4px; }
+    section p { margin: 4px 0 0; color: #8b93a3; font-size: 13px; line-height: 1.45; }
     label { display: block; font-weight: 600; margin: 10px 0 4px; }
-    input[type="text"] { width: 100%; padding: 8px; border: 1px solid #b9c4cd; border-radius: 8px; font-size: 14px; }
-    input[type="text"]:focus { outline: 2px solid #d4af37; border-color: #d4af37; }
-    .hint { font-size: 12px; color: #7a8894; font-weight: 400; margin-top: 3px; }
-    .row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-    .row input { width: 18px; height: 18px; accent-color: #0d2c44; }
-    button { width: 100%; margin-top: 12px; padding: 10px; border: 0; border-radius: 8px; background: #0d2c44; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
-    button:hover { background: #16405f; }
-    button.secondary { background: transparent; color: #0d2c44; border: 1px solid #b9c4cd; font-weight: 600; }
-    #status { min-height: 18px; margin-top: 8px; font-size: 13px; color: #2e7d32; text-align: center; }
-    #detected { font-size: 12px; color: #5a6b7a; margin-top: 8px; text-align: center; }
+    input[type="text"] { width: 100%; padding: 8px; border: 1px solid #2a2f3a; border-radius: 8px; font-size: 14px; background: #1a1e26; color: #f2f4f8; }
+    input[type="text"]::placeholder { color: #5f6775; }
+    input[type="text"]:focus { outline: 2px solid #3b82f6; border-color: #3b82f6; }
+    .hint { font-size: 12px; color: #8b93a3; font-weight: 400; margin-top: 3px; }
+    .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+    .row input { width: 18px; height: 18px; accent-color: #3b82f6; }
+    button { width: 100%; margin-top: 12px; padding: 10px; border: 0; border-radius: 8px; background: #1d4ed8; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
+    button:hover { background: #1e40af; }
+    button.secondary { background: transparent; color: #f2f4f8; border: 1px solid #2a2f3a; font-weight: 600; }
+    button.secondary:hover { background: #1a1e26; }
+    #status { min-height: 18px; margin-top: 8px; font-size: 13px; color: #4ade80; text-align: center; }
+    #detected { font-size: 12px; color: #8b93a3; margin-top: 8px; text-align: center; }
+    #version { font-size: 12px; color: #8b93a3; }
+    #updateStatus { min-height: 18px; margin-top: 8px; font-size: 13px; color: #8b93a3; text-align: center; }
+    #updateLink { display: none; font-size: 13px; font-weight: 700; color: #7fb3ff; }
+    .foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid #2a2f3a; font-size: 12px; color: #8b93a3; text-align: center; }
   </style>
 </head>
 <body>
-  <h1>SEQTA Name Changer</h1>
-  <p>Swap the student name SEQTA shows you — including the greeting from BetterSEQTA+ — for any name you like. Only you see the change.</p>
+  <div class="wrap">
+    <header>
+      <span class="mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      </span>
+      <h1>SEQTA Name Changer</h1>
+    </header>
+    <p class="sub">Swap the student name SEQTA shows you — including the greeting from BetterSEQTA+ — for any name you like. Only you see the change.</p>
 
-  <label for="displayName">Show me as</label>
-  <input id="displayName" type="text" placeholder="e.g. Batman" autocomplete="off">
-  <div class="hint">Whatever you type here replaces your name everywhere it appears.</div>
+    <label for="displayName">Show me as</label>
+    <input id="displayName" type="text" placeholder="e.g. Batman" autocomplete="off">
+    <div class="hint">Whatever you type here replaces your name everywhere it appears.</div>
 
-  <label for="originalName">My real name on SEQTA</label>
-  <input id="originalName" type="text" placeholder="e.g. Luke Smith" autocomplete="off">
-  <div class="hint">Usually detected automatically from the page — only fill this in if it guesses wrong.</div>
+    <label for="originalName">My real name on SEQTA</label>
+    <input id="originalName" type="text" placeholder="e.g. Luke Smith" autocomplete="off">
+    <div class="hint">Usually detected automatically from the page — only fill this in if it guesses wrong.</div>
 
-  <hr style="border:0;border-top:1px solid #dbe2e8;margin:14px 0 0">
-  <h2 style="font-size:14px;margin:12px 0 0">Also replace in DMs</h2>
-  <p style="margin:4px 0 0">A DM shows the <i>other</i> person's name, so your name alone won't touch it. Add them here and their name gets swapped in message threads and in the message text too.</p>
+    <section>
+      <h2>Also replace in DMs</h2>
+      <p>A DM shows the <i>other</i> person's name, so your name alone won't touch it. Add them here and their name gets swapped in message threads and in the message text too.</p>
 
-  <label for="extraOriginal">Their name as SEQTA shows it</label>
-  <input id="extraOriginal" type="text" placeholder="e.g. Charlotte Smith" autocomplete="off">
-  <div class="hint">Full name if you know it — just a last name on its own works too.</div>
+      <label for="extraOriginal">Their name as SEQTA shows it</label>
+      <input id="extraOriginal" type="text" placeholder="e.g. Charlotte Smith" autocomplete="off">
+      <div class="hint">Full name if you know it — just a last name on its own works too.</div>
 
-  <label for="extraDisplay">Show them as</label>
-  <input id="extraDisplay" type="text" placeholder="e.g. Charlotte Jones" autocomplete="off">
-  <div class="hint">Leave both of these blank if you only want your own name changed.</div>
+      <label for="extraDisplay">Show them as</label>
+      <input id="extraDisplay" type="text" placeholder="e.g. Charlotte Jones" autocomplete="off">
+      <div class="hint">Leave both of these blank if you only want your own name changed.</div>
+    </section>
 
-  <div class="row">
-    <input id="enabled" type="checkbox" checked>
-    <label for="enabled" style="margin:0">Name changer on</label>
+    <div class="row">
+      <input id="enabled" type="checkbox" checked>
+      <label for="enabled" style="margin:0">Name changer on</label>
+    </div>
+
+    <button id="save">Save &amp; apply</button>
+    <button id="reset" class="secondary">Show my real name again</button>
+    <div id="status"></div>
+    <div id="detected"></div>
+
+    <section>
+      <h2>Updates</h2>
+      <div id="version"></div>
+      <button id="checkUpdate" class="secondary">Check for updates</button>
+      <div id="updateStatus"></div>
+      <div style="text-align:center"><a id="updateLink" href="#" target="_blank"></a></div>
+    </section>
+
+    <div class="foot">You can also change these from SEQTA itself — look for the person icon in the top bar, between your profile and the theme button.</div>
   </div>
-
-  <button id="save">Save &amp; apply</button>
-  <button id="reset" class="secondary">Show my real name again</button>
-  <div id="status"></div>
-  <div id="detected"></div>
-
-  <hr style="border:0;border-top:1px solid #dbe2e8;margin:14px 0 0">
-  <h2 style="font-size:14px;margin:12px 0 0">Updates</h2>
-  <div id="version" style="font-size:12px;color:#5a6b7a;margin:4px 0 0"></div>
-  <button id="checkUpdate" class="secondary">Check for updates</button>
-  <div id="updateStatus" style="min-height:18px;margin-top:8px;font-size:13px;color:#5a6b7a;text-align:center"></div>
-  <div style="text-align:center"><a id="updateLink" href="#" target="_blank" style="display:none;font-size:13px;font-weight:700;color:#0d2c44"></a></div>
 
   <script src="popup.js"></script>
 </body>

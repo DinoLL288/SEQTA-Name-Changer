@@ -77,6 +77,14 @@ when it opens, and links straight to the download when a newer
 version is out. Updating is still: download the zip, replace the
 folder files, hit Reload in chrome://extensions.
 
+v1.6 — Header button + dark professional UI. A Name Changer button
+now sits in SEQTA's top bar between your profile and BetterSEQTA+'s
+theme (moon) button — it copies the moon button's own classes, so it
+matches BetterSEQTA+ exactly. Clicking it opens a dark panel with the
+same settings as the popup, and changing a name there un-swaps the old
+name first, so the page never gets mangled and no reload (or lost
+draft) is needed. The popup got the same dark redesign.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:

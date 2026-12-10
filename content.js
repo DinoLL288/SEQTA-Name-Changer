@@ -1,4 +1,4 @@
-// SEQTA Name Changer — content script (v1.5.0)
+// SEQTA Name Changer — content script (v1.6.0)
 // Watches SEQTA Learn pages (including the homepage / greeting injected
 // by BetterSEQTA+, and the Messages / DM pages) and swaps every display
 // of your student name — and, optionally, a second person's name — for
@@ -37,6 +37,15 @@
 //   every editable area: contenteditable, role="textbox", designMode
 //   documents, and composer iframes. Read-only message bodies, headers
 //   and lists are still swapped; anything Luke is typing is left alone.
+// v1.5 — Update checker in the popup (see popup.js).
+// v1.6 — The settings now live in the SEQTA header too, not just in
+//   the extension popup. A Name Changer button is inserted between the
+//   profile and BetterSEQTA+'s theme (moon) button: it copies the moon
+//   button's own classes at runtime, so it matches BetterSEQTA+'s
+//   sizing, borders and hover exactly instead of looking bolted on.
+//   Clicking it opens a dark panel styled like BetterSEQTA+ (near-black,
+//   white text, muted grey secondary) with the same fields as the
+//   popup. The popup itself got the same dark, professional redesign.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -349,6 +358,306 @@ function replaceInRoot(root, rules, pairs) {
   replaceSplitNames(root, rules, pairs);
 }
 
+// --- Header button + panel (v1.6) ---
+// Puts the Name Changer in SEQTA's own top bar, between the profile
+// and BetterSEQTA+'s theme (moon) button, so the settings are where
+// you already look — not only in the extension popup.
+//
+// The inspection found no stable class names to anchor on (the header
+// is laid out with CSS, and the profile block has no button role), so
+// the anchor is the theme button itself: a <button> whose accessible
+// name mentions "theme" ("Switch to dark theme" / "Switch to light
+// theme"). The new button copies that button's className at runtime,
+// so it inherits BetterSEQTA+'s exact sizing, borders and hover.
+// Only the top frame gets a button — never inside message-body frames.
+const HEADER_BTN_ID = "seqta-name-changer-header-btn";
+const PANEL_ID = "seqta-name-changer-panel";
+
+function isTopFrame() {
+  try {
+    return window.top === window.self;
+  } catch (_) {
+    return false;
+  }
+}
+
+function findThemeButton() {
+  if (!document.querySelectorAll) return null;
+  for (const btn of document.querySelectorAll("button")) {
+    const label = (btn.getAttribute("aria-label") || btn.getAttribute("title") || "").toLowerCase();
+    if (label.includes("theme")) return btn;
+  }
+  return null;
+}
+
+function closePanel() {
+  const panel = document.getElementById(PANEL_ID);
+  if (panel) panel.remove();
+  document.removeEventListener("click", onDocumentClick, true);
+  document.removeEventListener("keydown", onPanelKeyDown, true);
+}
+
+function onDocumentClick(event) {
+  const panel = document.getElementById(PANEL_ID);
+  const btn = document.getElementById(HEADER_BTN_ID);
+  if (!panel) return;
+  if (panel.contains(event.target)) return;
+  if (btn && btn.contains(event.target)) return;
+  closePanel();
+}
+
+function onPanelKeyDown(event) {
+  if (event.key === "Escape") closePanel();
+}
+
+function compareVersions(a, b) {
+  const pa = String(a).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function openPanel() {
+  closePanel();
+  const btn = document.getElementById(HEADER_BTN_ID);
+  if (!btn || !document.body) return;
+  const rect = btn.getBoundingClientRect();
+  const currentVersion = (() => {
+    try {
+      return chrome.runtime.getManifest().version;
+    } catch (_) {
+      return "";
+    }
+  })();
+
+  const panel = document.createElement("div");
+  panel.id = PANEL_ID;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "SEQTA Name Changer");
+  // Dark, like BetterSEQTA+: near-black, white text, muted grey secondary.
+  panel.style.cssText = [
+    "position:fixed",
+    `top:${Math.max(8, rect.bottom + 8)}px`,
+    `right:${Math.max(8, window.innerWidth - rect.right)}px`,
+    "width:300px",
+    "background:#0f1115",
+    "color:#f2f4f8",
+    "border:1px solid #2a2f3a",
+    "border-radius:12px",
+    "box-shadow:0 12px 32px rgba(0,0,0,.55)",
+    "padding:16px",
+    "z-index:2147483647",
+    "font-family:system-ui,-apple-system,'Segoe UI',sans-serif",
+    "font-size:14px",
+    "line-height:1.45",
+    "text-align:left",
+    "box-sizing:border-box",
+  ].join(";");
+  panel.innerHTML = `
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">
+      <strong style="font-size:16px">SEQTA Name Changer</strong>
+      <span style="font-size:11px;color:#8b93a3;background:#1a1e26;border:1px solid #2a2f3a;border-radius:999px;padding:2px 8px">v${currentVersion}</span>
+    </div>
+    <p style="margin:4px 0 12px;color:#8b93a3;font-size:13px">Only you see the change — nothing is sent anywhere.</p>
+    <label style="display:block;font-weight:600;margin:10px 0 4px">Show me as</label>
+    <input data-snc="displayName" type="text" placeholder="e.g. Batman" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
+    <label style="display:block;font-weight:600;margin:10px 0 4px">My real name on SEQTA</label>
+    <input data-snc="originalName" type="text" placeholder="e.g. Luke Smith" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
+    <div style="font-size:12px;color:#8b93a3;margin-top:3px">Usually detected automatically — only fill this in if it guesses wrong.</div>
+    <div style="font-weight:600;margin:14px 0 4px">Also replace in DMs</div>
+    <label style="display:block;font-weight:600;margin:10px 0 4px">Their name as SEQTA shows it</label>
+    <input data-snc="extraOriginal" type="text" placeholder="e.g. Charlotte Smith" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
+    <label style="display:block;font-weight:600;margin:10px 0 4px">Show them as</label>
+    <input data-snc="extraDisplay" type="text" placeholder="e.g. Charlotte Jones" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
+    <label style="display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:600">
+      <input data-snc="enabled" type="checkbox" style="width:18px;height:18px;accent-color:#3b82f6"> Name changer on
+    </label>
+    <button data-snc="save" style="width:100%;margin-top:12px;padding:10px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-size:14px;font-weight:700;cursor:pointer">Save &amp; apply</button>
+    <button data-snc="reset" style="width:100%;margin-top:8px;padding:10px;border:1px solid #2a2f3a;border-radius:8px;background:transparent;color:#f2f4f8;font-size:14px;font-weight:600;cursor:pointer">Show my real name again</button>
+    <div data-snc="status" style="min-height:18px;margin-top:8px;font-size:13px;color:#4ade80;text-align:center"></div>
+    <div style="border-top:1px solid #2a2f3a;margin-top:8px;padding-top:10px;font-size:12px;color:#8b93a3;text-align:center">
+      <span data-snc="updateStatus"></span>
+      <a data-snc="updateLink" href="#" target="_blank" rel="noopener" style="display:none;color:#7fb3ff;font-weight:700"></a>
+      <button data-snc="checkUpdate" style="margin-top:6px;padding:6px 10px;border:1px solid #2a2f3a;border-radius:8px;background:transparent;color:#f2f4f8;font-size:12px;font-weight:600;cursor:pointer">Check for updates</button>
+    </div>`;
+  document.body.appendChild(panel);
+
+  const q = (name) => panel.querySelector(`[data-snc="${name}"]`);
+  q("displayName").value = settings.displayName || "";
+  q("originalName").value = settings.originalName || "";
+  q("extraOriginal").value = settings.extraOriginal || "";
+  q("extraDisplay").value = settings.extraDisplay || "";
+  q("enabled").checked = settings.enabled !== false;
+  const statusEl = q("status");
+
+  q("save").addEventListener("click", async () => {
+    const displayName = q("displayName").value.trim();
+    const originalName = q("originalName").value.trim();
+    const extraOriginal = q("extraOriginal").value.trim();
+    const extraDisplay = q("extraDisplay").value.trim();
+    if (q("enabled").checked && !displayName && !extraDisplay) {
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = "Type a name in “Show me as” first.";
+      return;
+    }
+    if (extraOriginal && !extraDisplay) {
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = "Add what to show them as too.";
+      return;
+    }
+    if (extraDisplay && !extraOriginal) {
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = "Add their real name above it too.";
+      return;
+    }
+    const oldSettings = { ...settings };
+    reverseOldNames(oldSettings);
+    settings = { ...settings, displayName, originalName, extraOriginal, extraDisplay, enabled: q("enabled").checked };
+    try {
+      await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+    } catch (_) {
+      /* storage unavailable here — the main page will pick it up */
+    }
+    statusEl.style.color = "#4ade80";
+    statusEl.textContent = settings.enabled ? "Saved — names updated." : "Saved — changer is off.";
+    replaceAll();
+  });
+
+  q("reset").addEventListener("click", async () => {
+    const oldSettings = { ...settings };
+    reverseOldNames(oldSettings);
+    settings = { ...settings, displayName: "", extraDisplay: "", enabled: false };
+    q("displayName").value = "";
+    q("extraDisplay").value = "";
+    q("enabled").checked = false;
+    try {
+      await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+    } catch (_) {
+      /* see above */
+    }
+    statusEl.style.color = "#4ade80";
+    statusEl.textContent = "Back to real names.";
+    replaceAll();
+  });
+
+  const updateStatusEl = q("updateStatus");
+  const updateLinkEl = q("updateLink");
+  q("checkUpdate").addEventListener("click", async () => {
+    updateLinkEl.style.display = "none";
+    updateStatusEl.textContent = "Checking…";
+    let release;
+    try {
+      const res = await fetch("https://api.github.com/repos/DinoLL288/SEQTA-Name-Changer/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      release = await res.json();
+    } catch (_) {
+      updateStatusEl.textContent = "Couldn't check — try again when you're online.";
+      return;
+    }
+    const latest = (release.tag_name || "").replace(/^v/i, "");
+    if (!latest) {
+      updateStatusEl.textContent = "Couldn't check — try again later.";
+      return;
+    }
+    if (currentVersion && compareVersions(latest, currentVersion) > 0) {
+      updateStatusEl.textContent = `v${latest} is out — you're on v${currentVersion}. `;
+      updateLinkEl.textContent = `Download v${latest}`;
+      updateLinkEl.href = release.html_url || "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
+      updateLinkEl.style.display = "inline";
+    } else {
+      updateStatusEl.textContent = `You're on the latest version (v${currentVersion || latest}).`;
+    }
+  });
+
+  document.addEventListener("click", onDocumentClick, true);
+  document.addEventListener("keydown", onPanelKeyDown, true);
+}
+
+function togglePanel() {
+  if (document.getElementById(PANEL_ID)) {
+    closePanel();
+  } else {
+    openPanel();
+  }
+}
+
+function ensureHeaderButton() {
+  if (!isTopFrame()) return;
+  if (isEditableDocument(document)) return;
+  if (document.getElementById(HEADER_BTN_ID)) return;
+  const themeBtn = findThemeButton();
+  if (!themeBtn || !themeBtn.parentNode) return;
+  const btn = document.createElement("button");
+  btn.id = HEADER_BTN_ID;
+  btn.type = "button";
+  btn.setAttribute("aria-label", "SEQTA Name Changer");
+  btn.title = "SEQTA Name Changer";
+  // Copy the theme button's own classes, so this button matches
+  // BetterSEQTA+'s sizing, borders and hover exactly.
+  if (themeBtn.className) btn.className = themeBtn.className;
+  btn.style.display = "inline-flex";
+  btn.style.alignItems = "center";
+  btn.style.justifyContent = "center";
+  btn.style.cursor = "pointer";
+  btn.style.flexShrink = "0";
+  // Person-with-tag icon, in the button's own (white) foreground colour.
+  btn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+  btn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    togglePanel();
+  });
+  themeBtn.parentNode.insertBefore(btn, themeBtn);
+}
+
+// Apply a set of rules to the whole page (main document + frames),
+// without the header-button step. Used by replaceAll() and by the
+// panel's reverse pass (see below).
+function applyRulesToPage(rules, pairs) {
+  if (document.title) {
+    const next = replaceInText(document.title, rules);
+    if (next !== document.title) document.title = next;
+  }
+  if (!document.body) return;
+  replaceInRoot(document, rules, pairs);
+  processIframes(rules, pairs);
+}
+
+// Before the panel applies a *new* display name, the page still shows
+// the *old* display name ("Luke Chen Ligman"). Applying the new rules
+// straight onto that would mangle it ("Batman Chen Batman"), because
+// the new rules swap its parts one by one. So first run the old rules
+// in reverse — old display name back to the real name — then apply the
+// new rules onto clean text. No page reload, so an in-progress message
+// draft is never lost.
+function reverseOldNames(oldSettings) {
+  // Only reverse the full-name phrases, never bare first/last names:
+  // reversing a bare surname ("Chen" -> "Ho") would also hit real
+  // people with that surname who were never swapped in the first place.
+  const fullPhrase = (display, original) => [
+    [new RegExp(`\\b${escapeRegExp(display.trim())}\\b`, "gi"), original.trim()],
+    [new RegExp(`\\b${escapeRegExp(display.trim())}'s\\b`, "gi"), `${original.trim()}'s`],
+  ];
+  const pairs = [];
+  const rules = [];
+  if (oldSettings.displayName && (oldSettings.originalName || oldSettings.detectedName)) {
+    const orig = oldSettings.originalName || oldSettings.detectedName;
+    pairs.push({ original: oldSettings.displayName.trim(), display: orig.trim() });
+    rules.push(...fullPhrase(oldSettings.displayName, orig));
+  }
+  if (oldSettings.extraDisplay && oldSettings.extraOriginal) {
+    pairs.push({ original: oldSettings.extraDisplay.trim(), display: oldSettings.extraOriginal.trim() });
+    rules.push(...fullPhrase(oldSettings.extraDisplay, oldSettings.extraOriginal));
+  }
+  if (!rules.length) return;
+  applyRulesToPage(rules, pairs);
+}
+
 function replaceAll() {
   if (!settings.enabled) return;
   // If this whole document is a composer (designMode), do nothing.
@@ -356,14 +665,9 @@ function replaceAll() {
   const rules = buildReplacements();
   if (!rules.length) return;
 
-  if (document.title) {
-    const next = replaceInText(document.title, rules);
-    if (next !== document.title) document.title = next;
-  }
-  if (!document.body) return;
-  replaceInRoot(document, rules, buildPairs());
-  // Message bodies live in frames — swap those too (see processIframes).
-  processIframes(rules, buildPairs());
+  applyRulesToPage(rules, buildPairs());
+  // Header button lives in the top frame only (see ensureHeaderButton).
+  ensureHeaderButton();
 }
 
 function scheduleReplace() {
@@ -411,6 +715,16 @@ async function init() {
     }, 1000);
   }
   replaceAll();
+  // BetterSEQTA+ injects the theme button after SEQTA loads, so keep
+  // looking for it for a while — the header button appears as soon as
+  // the moon button does. replaceAll() also retries on every DOM change.
+  if (isTopFrame()) {
+    const headerInterval = setInterval(() => {
+      ensureHeaderButton();
+      if (document.getElementById(HEADER_BTN_ID)) clearInterval(headerInterval);
+    }, 1000);
+    setTimeout(() => clearInterval(headerInterval), 30000);
+  }
 
   // SEQTA and BetterSEQTA+ re-render the page a lot (navigation, notices,
   // timetable changes, new DM messages arriving), so re-apply the swap
