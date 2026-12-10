@@ -85,6 +85,13 @@ same settings as the popup, and changing a name there un-swaps the old
 name first, so the page never gets mangled and no reload (or lost
 draft) is needed. The popup got the same dark redesign.
 
+v1.6.1 — The header button now loads *after* BetterSEQTA+: it waits
+half a second after the header stops changing before going in, and
+keeps coming back if BetterSEQTA+ re-renders the header and wipes it.
+It also finds the moon button when it lives in a shadow DOM or as a
+`role="button"` element, and falls back to the BetterSEQTA+ settings
+button if the moon button can't be found at all.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:

@@ -46,6 +46,10 @@
 //   Clicking it opens a dark panel styled like BetterSEQTA+ (near-black,
 //   white text, muted grey secondary) with the same fields as the
 //   popup. The popup itself got the same dark, professional redesign.
+// v1.6.1 — the header button hunt now looks inside shadow DOM and at
+//   role="button" elements and labels on child nodes too, falls back to
+//   the BetterSEQTA+ settings button if the moon button can't be found,
+//   and no longer skips the button when no name rules exist yet.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -67,7 +71,23 @@ const DEFAULTS = {
 
 let settings = { ...DEFAULTS };
 let replaceTimer = null;
+let headerButtonTimer = null;
 let detectAttempts = 0;
+
+// Insert the header button only once BetterSEQTA+ has stopped changing
+// the header for a moment: it re-renders the header when it loads, and
+// a button inserted mid-render gets wiped by the next render. So every
+// DOM change restarts a short settle timer, and the button goes in only
+// after half a second of quiet — after BetterSEQTA+, not during it.
+// The same timer re-runs forever on DOM changes, so if BetterSEQTA+
+// ever re-renders the header again later, the button comes back.
+function scheduleHeaderButton() {
+  if (headerButtonTimer) clearTimeout(headerButtonTimer);
+  headerButtonTimer = setTimeout(() => {
+    headerButtonTimer = null;
+    ensureHeaderButton();
+  }, 500);
+}
 
 function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -381,13 +401,83 @@ function isTopFrame() {
   }
 }
 
-function findThemeButton() {
-  if (!document.querySelectorAll) return null;
-  for (const btn of document.querySelectorAll("button")) {
-    const label = (btn.getAttribute("aria-label") || btn.getAttribute("title") || "").toLowerCase();
-    if (label.includes("theme")) return btn;
+function labelOf(el) {
+  if (!el || !el.getAttribute) return "";
+  const direct = (el.getAttribute("aria-label") || el.getAttribute("title") || "").toLowerCase();
+  if (direct) return direct;
+  const labelledBy = el.getAttribute("aria-labelledby") || "";
+  if (labelledBy) {
+    const parts = labelledBy
+      .split(/\s+/)
+      .map((id) => {
+        const t = document.getElementById(id);
+        return t ? t.textContent || "" : "";
+      })
+      .join(" ");
+    if (parts.trim()) return parts.toLowerCase();
   }
-  return null;
+  return "";
+}
+
+// Walk every element in a root, recursing into shadow roots, so
+// SEQTA / BetterSEQTA+ components hidden in shadow DOM are seen too.
+function walkElements(root, visit) {
+  if (!root || !root.querySelectorAll) return;
+  const els = root.querySelectorAll("*");
+  for (const el of els) {
+    visit(el);
+    if (el.shadowRoot) walkElements(el.shadowRoot, visit);
+  }
+  if (root.shadowRoot) walkElements(root.shadowRoot, visit);
+}
+
+// The clickable element for a labelled node: the nearest button (or
+// role=button) at or above it, so a label sitting on a child <svg> or
+// <span> still resolves to the button you actually click.
+function clickableAncestor(el) {
+  if (!el || !el.closest) return null;
+  if (el.tagName === "BUTTON" || el.getAttribute("role") === "button") return el;
+  return el.closest("button, [role='button']");
+}
+
+function findThemeButton() {
+  let found = null;
+  // Deepest match wins: walk in document order and keep overwriting,
+  // so a container holding the label loses to the button inside it.
+  walkElements(document, (el) => {
+    if (labelOf(el).includes("theme")) {
+      const btn = clickableAncestor(el);
+      if (btn) found = btn;
+    }
+  });
+  if (found) return found;
+  // Second pass: an element whose own visible text is the theme label
+  // (label set as text rather than aria-label/title).
+  walkElements(document, (el) => {
+    if (found) return;
+    const text = (el.textContent || "").trim().toLowerCase();
+    if (text === "switch to dark theme" || text === "switch to light theme") {
+      const btn = clickableAncestor(el);
+      if (btn) found = btn;
+    }
+  });
+  return found;
+}
+
+// Fallback anchor when the theme button itself cannot be found at all:
+// the BetterSEQTA+ settings (wrench) button, which sits right after it.
+// Inserting before the wrench still lands the button in the header's
+// icon row, next to the moon button.
+function findFallbackAnchor() {
+  let found = null;
+  walkElements(document, (el) => {
+    if (found) return;
+    if (labelOf(el).includes("betterseqta")) {
+      const btn = clickableAncestor(el);
+      if (btn) found = btn;
+    }
+  });
+  return found;
 }
 
 function closePanel() {
@@ -586,20 +676,33 @@ function togglePanel() {
   }
 }
 
+// Find the header button wherever it lives — getElementById cannot
+// see inside a shadow root, so a button inserted next to a shadow-DOM
+// moon button would otherwise be "invisible" and get duplicated.
+function findHeaderButton() {
+  let found = document.getElementById(HEADER_BTN_ID);
+  if (found) return found;
+  walkElements(document, (el) => {
+    if (!found && el.id === HEADER_BTN_ID) found = el;
+  });
+  return found;
+}
+
 function ensureHeaderButton() {
   if (!isTopFrame()) return;
   if (isEditableDocument(document)) return;
-  if (document.getElementById(HEADER_BTN_ID)) return;
+  if (findHeaderButton()) return;
   const themeBtn = findThemeButton();
-  if (!themeBtn || !themeBtn.parentNode) return;
+  const anchor = themeBtn || findFallbackAnchor();
+  if (!anchor || !anchor.parentNode) return;
   const btn = document.createElement("button");
   btn.id = HEADER_BTN_ID;
   btn.type = "button";
   btn.setAttribute("aria-label", "SEQTA Name Changer");
   btn.title = "SEQTA Name Changer";
-  // Copy the theme button's own classes, so this button matches
+  // Copy the anchor button's own classes, so this button matches
   // BetterSEQTA+'s sizing, borders and hover exactly.
-  if (themeBtn.className) btn.className = themeBtn.className;
+  if (anchor.className) btn.className = anchor.className;
   btn.style.display = "inline-flex";
   btn.style.alignItems = "center";
   btn.style.justifyContent = "center";
@@ -612,7 +715,7 @@ function ensureHeaderButton() {
     event.stopPropagation();
     togglePanel();
   });
-  themeBtn.parentNode.insertBefore(btn, themeBtn);
+  anchor.parentNode.insertBefore(btn, anchor);
 }
 
 // Apply a set of rules to the whole page (main document + frames),
@@ -662,12 +765,13 @@ function replaceAll() {
   if (!settings.enabled) return;
   // If this whole document is a composer (designMode), do nothing.
   if (isEditableDocument(document)) return;
+  // The header button is NOT inserted here: it goes through the settle
+  // timer (scheduleHeaderButton), so it lands after BetterSEQTA+ has
+  // finished re-rendering the header instead of mid-render.
   const rules = buildReplacements();
   if (!rules.length) return;
 
   applyRulesToPage(rules, buildPairs());
-  // Header button lives in the top frame only (see ensureHeaderButton).
-  ensureHeaderButton();
 }
 
 function scheduleReplace() {
@@ -720,10 +824,13 @@ async function init() {
   // the moon button does. replaceAll() also retries on every DOM change.
   if (isTopFrame()) {
     const headerInterval = setInterval(() => {
-      ensureHeaderButton();
-      if (document.getElementById(HEADER_BTN_ID)) clearInterval(headerInterval);
+      scheduleHeaderButton();
+      if (findHeaderButton()) clearInterval(headerInterval);
     }, 1000);
-    setTimeout(() => clearInterval(headerInterval), 30000);
+    setTimeout(() => clearInterval(headerInterval), 300000);
+    // First try goes through the settle timer, so BetterSEQTA+ gets
+    // to finish its first render before the button is inserted.
+    scheduleHeaderButton();
   }
 
   // SEQTA and BetterSEQTA+ re-render the page a lot (navigation, notices,
@@ -732,6 +839,7 @@ async function init() {
   new MutationObserver(() => {
     if (!settings.originalName && !settings.detectedName) tryDetect();
     scheduleReplace();
+    scheduleHeaderButton();
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 
