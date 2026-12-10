@@ -1,4 +1,4 @@
-// SEQTA Name Changer — content script (v1.4.0)
+// SEQTA Name Changer — content script (v1.5.0)
 // Watches SEQTA Learn pages (including the homepage / greeting injected
 // by BetterSEQTA+, and the Messages / DM pages) and swaps every display
 // of your student name — and, optionally, a second person's name — for

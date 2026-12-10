@@ -70,6 +70,13 @@ editable area: contenteditable, role="textbox", designMode documents
 and composer iframes. Read-only message bodies, headers and lists are
 still swapped; anything you are typing is left exactly as you typed it.
 
+v1.5 — Update checker in the popup. An unpacked extension can't
+update itself (Chrome only auto-updates Web Store extensions), so the
+popup now shows the version you're running, checks GitHub Releases
+when it opens, and links straight to the download when a newer
+version is out. Updating is still: download the zip, replace the
+folder files, hit Reload in chrome://extensions.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:
