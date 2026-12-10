@@ -46,7 +46,10 @@
 //   Clicking it opens a dark panel styled like BetterSEQTA+ (near-black,
 //   white text, muted grey secondary) with the same fields as the
 //   popup. The popup itself got the same dark, professional redesign.
-// v1.6.1 — the header button hunt now looks inside shadow DOM and at
+// v1.6.2 — the button no longer depends on copied classes to be
+//   visible: it carries its own explicit 36px black rounded square +
+//   white icon inline, after v1.6.1's button was in the page but
+//   rendered invisible with no space allocated.
 //   role="button" elements and labels on child nodes too, falls back to
 //   the BetterSEQTA+ settings button if the moon button can't be found,
 //   and no longer skips the button when no name rules exist yet.
@@ -701,15 +704,36 @@ function ensureHeaderButton() {
   btn.setAttribute("aria-label", "SEQTA Name Changer");
   btn.title = "SEQTA Name Changer";
   // Copy the anchor button's own classes, so this button matches
-  // BetterSEQTA+'s sizing, borders and hover exactly.
-  if (anchor.className) btn.className = anchor.className;
+  // BetterSEQTA+'s sizing, borders and hover exactly — but do NOT
+  // depend on them alone. On the real page the copied classes did not
+  // render anything at all (v1.6.1: the button was in the page, in the
+  // right spot, but invisible with no space allocated), so the button
+  // now also carries its own explicit look inline: a 36px black rounded
+  // square with a white person icon, exactly like the moon / wrench /
+  // bell buttons next to it. Inline styles win over any class weirdness.
+  if (anchor.className && typeof anchor.className === "string") btn.className = anchor.className;
   btn.style.display = "inline-flex";
   btn.style.alignItems = "center";
   btn.style.justifyContent = "center";
   btn.style.cursor = "pointer";
   btn.style.flexShrink = "0";
-  // Person-with-tag icon, in the button's own (white) foreground colour.
-  btn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+  btn.style.width = "36px";
+  btn.style.height = "36px";
+  btn.style.minWidth = "36px";
+  btn.style.minHeight = "36px";
+  btn.style.padding = "0";
+  btn.style.margin = "0";
+  btn.style.border = "0";
+  btn.style.borderRadius = "8px";
+  btn.style.background = "#0f1115";
+  btn.style.color = "#ffffff";
+  btn.style.visibility = "visible";
+  btn.style.opacity = "1";
+  btn.style.position = "static";
+  btn.style.boxSizing = "border-box";
+  // Person-with-tag icon, white on the black square — explicit colour,
+  // never currentColor, so it cannot inherit an invisible colour.
+  btn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
   btn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();

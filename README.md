@@ -92,6 +92,13 @@ It also finds the moon button when it lives in a shadow DOM or as a
 `role="button"` element, and falls back to the BetterSEQTA+ settings
 button if the moon button can't be found at all.
 
+v1.6.2 — The button no longer depends on the moon button's copied
+classes to be visible: on the real page v1.6.1's button was in the
+page in the right spot but rendered invisible with no space at all, so
+it now carries its own explicit look inline — a 36px black rounded
+square with a white person icon, just like the moon / wrench / bell
+buttons next to it.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:
