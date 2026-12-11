@@ -46,13 +46,20 @@
 //   Clicking it opens a dark panel styled like BetterSEQTA+ (near-black,
 //   white text, muted grey secondary) with the same fields as the
 //   popup. The popup itself got the same dark, professional redesign.
+// v1.6.1 — the header button hunt now looks inside shadow DOM and at
+//   role="button" elements and labels on child nodes too, falls back to
+//   the BetterSEQTA+ settings button if the moon button can't be found,
+//   and no longer skips the button when no name rules exist yet.
 // v1.6.2 — the button no longer depends on copied classes to be
 //   visible: it carries its own explicit 36px black rounded square +
 //   white icon inline, after v1.6.1's button was in the page but
 //   rendered invisible with no space allocated.
-//   role="button" elements and labels on child nodes too, falls back to
-//   the BetterSEQTA+ settings button if the moon button can't be found,
-//   and no longer skips the button when no name rules exist yet.
+// v1.6.3 — the button gets its own space and top layering, and the
+//   profile avatar is shifted aside: v1.6.2's button was in the page
+//   but the avatar sat exactly on top of it ("covered"), so the button
+//   now has 8px margins, position relative with max z-index, and the
+//   avatar gets a right margin, with an overlap re-check that widens
+//   the gap if they still touch.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -722,14 +729,23 @@ function ensureHeaderButton() {
   btn.style.minWidth = "36px";
   btn.style.minHeight = "36px";
   btn.style.padding = "0";
-  btn.style.margin = "0";
+  // v1.6.3: the button gets its own space, and nothing may sit on top
+  // of it. On the real page v1.6.2's button was in the DOM in the right
+  // spot, but the black profile avatar sat exactly on top of it — the
+  // header icons sit contiguously with no gap, and the browser reported
+  // our button as "covered". So the button now has 8px margins on both
+  // sides (its own gap in the row), paints on the very top layer, and
+  // the profile avatar is shifted aside — see shiftProfileAside below.
+  btn.style.marginLeft = "8px";
+  btn.style.marginRight = "8px";
   btn.style.border = "0";
   btn.style.borderRadius = "8px";
   btn.style.background = "#0f1115";
   btn.style.color = "#ffffff";
   btn.style.visibility = "visible";
   btn.style.opacity = "1";
-  btn.style.position = "static";
+  btn.style.position = "relative";
+  btn.style.zIndex = "2147483647";
   btn.style.boxSizing = "border-box";
   // Person-with-tag icon, white on the black square — explicit colour,
   // never currentColor, so it cannot inherit an invisible colour.
@@ -740,6 +756,52 @@ function ensureHeaderButton() {
     togglePanel();
   });
   anchor.parentNode.insertBefore(btn, anchor);
+  shiftProfileAside(btn);
+}
+
+// Move the profile avatar out of the button's way. The avatar is the
+// "Log out" button (black circle, person silhouette) that sits right
+// before the moon button; in BetterSEQTA+'s header it sits flush
+// against the next icon with no gap, so it ends up covering anything
+// inserted between it and the moon. Give it a right margin so the row
+// makes room, and do the same for whatever element sits immediately
+// before our button (usually the profile/name block). Marked with a
+// data attribute so a re-insert never stacks the margin twice. If the
+// avatar still overlaps the button after that, push harder once.
+function shiftProfileAside(btn) {
+  const shift = (el, px) => {
+    if (!el || !el.style || el.dataset.sncShifted) return;
+    el.dataset.sncShifted = "1";
+    el.style.marginRight = `${px}px`;
+  };
+  // The avatar itself, wherever it lives (label "Log out").
+  walkElements(document, (el) => {
+    if (labelOf(el).includes("log out")) {
+      const avatar = clickableAncestor(el) || el;
+      shift(avatar, 12);
+    }
+  });
+  // Whatever sits immediately before our button in the header row.
+  if (btn.previousElementSibling) shift(btn.previousElementSibling, 12);
+  // Self-check after layout: if the avatar still overlaps our button,
+  // widen the gap once more instead of leaving it covered.
+  setTimeout(() => {
+    try {
+      const mine = btn.getBoundingClientRect();
+      if (!mine || mine.width === 0) return;
+      const prev = btn.previousElementSibling;
+      if (!prev) return;
+      const other = prev.getBoundingClientRect();
+      const overlaps =
+        mine.left < other.right && other.left < mine.right && mine.top < other.bottom && other.top < mine.bottom;
+      if (overlaps) {
+        btn.style.marginLeft = "20px";
+        prev.style.marginRight = "20px";
+      }
+    } catch (_) {
+      /* layout unavailable here — the margins above still apply */
+    }
+  }, 300);
 }
 
 // Apply a set of rules to the whole page (main document + frames),

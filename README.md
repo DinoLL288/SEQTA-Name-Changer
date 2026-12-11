@@ -99,6 +99,13 @@ it now carries its own explicit look inline — a 36px black rounded
 square with a white person icon, just like the moon / wrench / bell
 buttons next to it.
 
+v1.6.3 — The button gets its own space and the profile avatar is
+moved out of the way: on the real page v1.6.2's button was in the page
+but the black profile avatar sat exactly on top of it ("covered"), so
+the button now has 8px margins on both sides, paints on the top layer,
+and the avatar is shifted aside with a right margin — with an overlap
+re-check that widens the gap if they still touch.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:
