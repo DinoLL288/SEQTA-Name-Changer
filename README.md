@@ -104,7 +104,13 @@ moved out of the way: on the real page v1.6.2's button was in the page
 but the black profile avatar sat exactly on top of it ("covered"), so
 the button now has 8px margins on both sides, paints on the top layer,
 and the avatar is shifted aside with a right margin — with an overlap
-re-check that widens the gap if they still touch.
+re-check that widens the gap if they still touch. (Still covered.)
+
+v1.6.4 — The button leaves the header row entirely. Inserting it into
+BetterSEQTA+'s header never got it any space, so it is now pinned to
+the screen immediately left of the moon button, and the profile block
+is shifted left to open the gap it sits in. It follows the moon button
+on resize/scroll and hides while the header is off screen.
 
 ## Install (load unpacked)
 

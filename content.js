@@ -59,7 +59,13 @@
 //   but the avatar sat exactly on top of it ("covered"), so the button
 //   now has 8px margins, position relative with max z-index, and the
 //   avatar gets a right margin, with an overlap re-check that widens
-//   the gap if they still touch.
+//   the gap if they still touch. (Still covered on the real page.)
+// v1.6.4 — the button leaves the header row entirely: it is pinned to
+//   the viewport (position:fixed on <body>, top layer) immediately
+//   left of the moon button, and the profile block is shifted 44px
+//   left with a transform to open the gap it sits in. Repositioned on
+//   resize/scroll and whenever the header re-renders; hidden while the
+//   moon button is off screen.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -701,50 +707,49 @@ function findHeaderButton() {
 function ensureHeaderButton() {
   if (!isTopFrame()) return;
   if (isEditableDocument(document)) return;
-  if (findHeaderButton()) return;
-  const themeBtn = findThemeButton();
-  const anchor = themeBtn || findFallbackAnchor();
-  if (!anchor || !anchor.parentNode) return;
+  const existing = findHeaderButton();
+  if (existing) {
+    // Already there — keep it glued to the moon button and keep the
+    // profile shifted aside (BetterSEQTA+ re-renders replace both).
+    shiftProfileAside();
+    positionHeaderButton(existing);
+    return;
+  }
+  const anchor = findThemeButton() || findFallbackAnchor();
+  if (!anchor || !document.body) return;
   const btn = document.createElement("button");
   btn.id = HEADER_BTN_ID;
   btn.type = "button";
   btn.setAttribute("aria-label", "SEQTA Name Changer");
   btn.title = "SEQTA Name Changer";
-  // Copy the anchor button's own classes, so this button matches
-  // BetterSEQTA+'s sizing, borders and hover exactly — but do NOT
-  // depend on them alone. On the real page the copied classes did not
-  // render anything at all (v1.6.1: the button was in the page, in the
-  // right spot, but invisible with no space allocated), so the button
-  // now also carries its own explicit look inline: a 36px black rounded
-  // square with a white person icon, exactly like the moon / wrench /
-  // bell buttons next to it. Inline styles win over any class weirdness.
-  if (anchor.className && typeof anchor.className === "string") btn.className = anchor.className;
+  // v1.6.4: the button does NOT live in the header row any more.
+  // v1.6.1–v1.6.3 inserted it before the moon button and it never got
+  // any space there — on the real page the profile avatar sat exactly
+  // on top of it ("covered", not clickable) even with explicit size,
+  // margins and max z-index, so the header layout simply does not make
+  // room for an inserted element. Instead the button is pinned to the
+  // viewport (position:fixed, on <body>, top layer) immediately left
+  // of the moon button, and the profile block is shifted left to open
+  // the gap it sits in — see positionHeaderButton/shiftProfileAside.
+  // No copied classes either: explicit look only, a 36px black rounded
+  // square with a white person icon, like the moon/wrench/bell.
   btn.style.display = "inline-flex";
   btn.style.alignItems = "center";
   btn.style.justifyContent = "center";
   btn.style.cursor = "pointer";
-  btn.style.flexShrink = "0";
   btn.style.width = "36px";
   btn.style.height = "36px";
   btn.style.minWidth = "36px";
   btn.style.minHeight = "36px";
   btn.style.padding = "0";
-  // v1.6.3: the button gets its own space, and nothing may sit on top
-  // of it. On the real page v1.6.2's button was in the DOM in the right
-  // spot, but the black profile avatar sat exactly on top of it — the
-  // header icons sit contiguously with no gap, and the browser reported
-  // our button as "covered". So the button now has 8px margins on both
-  // sides (its own gap in the row), paints on the very top layer, and
-  // the profile avatar is shifted aside — see shiftProfileAside below.
-  btn.style.marginLeft = "8px";
-  btn.style.marginRight = "8px";
+  btn.style.margin = "0";
   btn.style.border = "0";
   btn.style.borderRadius = "8px";
   btn.style.background = "#0f1115";
   btn.style.color = "#ffffff";
   btn.style.visibility = "visible";
   btn.style.opacity = "1";
-  btn.style.position = "relative";
+  btn.style.position = "fixed";
   btn.style.zIndex = "2147483647";
   btn.style.boxSizing = "border-box";
   // Person-with-tag icon, white on the black square — explicit colour,
@@ -755,53 +760,70 @@ function ensureHeaderButton() {
     event.stopPropagation();
     togglePanel();
   });
-  anchor.parentNode.insertBefore(btn, anchor);
-  shiftProfileAside(btn);
+  document.body.appendChild(btn);
+  shiftProfileAside();
+  positionHeaderButton(btn);
+  if (!window.__sncHeaderListeners) {
+    window.__sncHeaderListeners = true;
+    const reposition = () => {
+      const b = findHeaderButton();
+      if (b) positionHeaderButton(b);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+  }
 }
 
-// Move the profile avatar out of the button's way. The avatar is the
-// "Log out" button (black circle, person silhouette) that sits right
-// before the moon button; in BetterSEQTA+'s header it sits flush
-// against the next icon with no gap, so it ends up covering anything
-// inserted between it and the moon. Give it a right margin so the row
-// makes room, and do the same for whatever element sits immediately
-// before our button (usually the profile/name block). Marked with a
-// data attribute so a re-insert never stacks the margin twice. If the
-// avatar still overlaps the button after that, push harder once.
-function shiftProfileAside(btn) {
-  const shift = (el, px) => {
-    if (!el || !el.style || el.dataset.sncShifted) return;
-    el.dataset.sncShifted = "1";
-    el.style.marginRight = `${px}px`;
-  };
-  // The avatar itself, wherever it lives (label "Log out").
+// Pin the button immediately left of the moon button (or the wrench
+// fallback), vertically centred on it. Hidden while the anchor is not
+// on screen, so it never floats over the page on its own.
+function positionHeaderButton(btn) {
+  try {
+    const anchor = findThemeButton() || findFallbackAnchor();
+    if (!anchor) {
+      btn.style.display = "none";
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.bottom < 0 || rect.top > window.innerHeight) {
+      btn.style.display = "none";
+      return;
+    }
+    btn.style.display = "inline-flex";
+    btn.style.top = `${Math.round(rect.top + (rect.height - 36) / 2)}px`;
+    btn.style.left = `${Math.round(rect.left - 44)}px`;
+  } catch (_) {
+    /* layout unavailable here — leave the button where it is */
+  }
+}
+
+// Move the profile out of the button's way. The avatar is the
+// "Log out" button (black circle) right before the moon button; its
+// parent is normally the profile block (name + ID + avatar). Shift
+// that block 44px left so a button-sized gap opens between the avatar
+// and the moon — margins inside the header row never achieved this
+// (v1.6.3), a transform does. If the parent is the whole header row
+// (too wide to be the profile block), shift the avatar alone. Marked
+// so a re-render never stacks the shift twice on the same element.
+function shiftProfileAside() {
+  let avatar = null;
   walkElements(document, (el) => {
-    if (labelOf(el).includes("log out")) {
-      const avatar = clickableAncestor(el) || el;
-      shift(avatar, 12);
-    }
+    if (!avatar && labelOf(el).includes("log out")) avatar = clickableAncestor(el) || el;
   });
-  // Whatever sits immediately before our button in the header row.
-  if (btn.previousElementSibling) shift(btn.previousElementSibling, 12);
-  // Self-check after layout: if the avatar still overlaps our button,
-  // widen the gap once more instead of leaving it covered.
-  setTimeout(() => {
+  if (!avatar || !avatar.style) return;
+  let target = avatar;
+  const parent = avatar.parentElement;
+  if (parent && parent.style) {
     try {
-      const mine = btn.getBoundingClientRect();
-      if (!mine || mine.width === 0) return;
-      const prev = btn.previousElementSibling;
-      if (!prev) return;
-      const other = prev.getBoundingClientRect();
-      const overlaps =
-        mine.left < other.right && other.left < mine.right && mine.top < other.bottom && other.top < mine.bottom;
-      if (overlaps) {
-        btn.style.marginLeft = "20px";
-        prev.style.marginRight = "20px";
-      }
+      const r = parent.getBoundingClientRect();
+      if (r.width >= 60 && r.width <= 420 && r.height > 0 && r.height <= 120) target = parent;
     } catch (_) {
-      /* layout unavailable here — the margins above still apply */
+      /* keep the avatar as the target */
     }
-  }, 300);
+  }
+  if (target.dataset.sncShifted) return;
+  target.dataset.sncShifted = "1";
+  target.style.transform = "translateX(-44px)";
 }
 
 // Apply a set of rules to the whole page (main document + frames),
