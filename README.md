@@ -11,6 +11,18 @@ Type `Batman` in the popup, and SEQTA's `Good morning, Luke` becomes
 > change your SEQTA record, your school's records, or what anyone else sees.
 > Teachers and classmates still see your real name.
 
+## Privacy
+
+This extension collects no personal data. The names you set are stored
+only in your own browser (`chrome.storage.sync`), and nothing you type or
+see on SEQTA is ever sent anywhere. The only connection it makes, besides
+the SEQTA pages themselves, is an update check to `api.github.com` when
+you open the popup or tap "Check for updates" — that check downloads
+public release information and sends no personal data.
+
+Full policy: [Privacy Policy](https://dinoll288.github.io/SEQTA-Name-Changer/privacy.html)
+(`privacy.html` in this repo, hosted by GitHub Pages).
+
 ## How it works
 
 - A content script runs on SEQTA Learn pages (`*.seqta.com.au` and `*.edu.au`).
@@ -142,6 +154,7 @@ alongside it and swaps the name *after* BetterSEQTA+ puts it on the page.
 | `manifest.json` | Manifest V3: permissions, SEQTA page matches, popup |
 | `content.js` | Detects your real name, swaps it for your chosen name, watches for re-renders |
 | `popup.html` / `popup.js` | The popup: chosen name, real name override, on/off, reset |
+| `privacy.html` | The privacy policy page, served by GitHub Pages (not part of the extension itself) |
 
 ## Notes / limits
 
