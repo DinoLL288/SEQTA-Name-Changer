@@ -18,7 +18,7 @@
       "run_at": "document_idle"
     }
   ],
-  "description": "Replaces your displayed student name on SEQTA Learn (including the name shown by BetterSEQTA+) with any name you choose. Only changes what you see on your own screen \u2014 it does not change your SEQTA record, and other people still see your real name.",
+  "description": "Swap your displayed SEQTA name for any name you choose. Only changes what you see on your own screen.",
   "host_permissions": [
     "https://*.edu.au/*",
     "https://*.seqta.com.au/*",
