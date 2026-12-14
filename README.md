@@ -115,6 +115,11 @@ that its right edge ends 8px left of the button, re-checked every
 time the button is repositioned. It follows the moon button on
 resize/scroll and hides while the header is off screen.
 
+v1.6.5 — The person icon is now a filled white silhouette with its
+size set inline on the svg. v1.6.4's bare stroke-only svg had no class
+and no inline style, and the page's own styles collapsed it to
+nothing, so the button showed as a plain black square with no icon.
+
 ## Install (load unpacked)
 
 1. Download / clone this repo:

@@ -756,9 +756,15 @@ function ensureHeaderButton() {
   btn.style.position = "fixed";
   btn.style.zIndex = "2147483647";
   btn.style.boxSizing = "border-box";
-  // Person-with-tag icon, white on the black square — explicit colour,
-  // never currentColor, so it cannot inherit an invisible colour.
-  btn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+  // Person icon, filled white on the black square — explicit colour and
+  // explicit size set INLINE on the svg itself. v1.6.4 used a bare
+  // stroke-only <svg> with no class and no inline style; on the real
+  // page SEQTA/BetterSEQTA+ styles collapsed it to nothing, so the
+  // button rendered as a plain black square with no icon at all
+  // (neighbours' icons all get their size from classes). A filled
+  // silhouette with inline width/height cannot be collapsed by the
+  // page's stylesheet, and fill does not depend on stroke rendering.
+  btn.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="#ffffff" style="display:block;width:22px;height:22px;min-width:22px;min-height:22px;flex-shrink:0;pointer-events:none" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-3.9 3.6-6.5 8-6.5s8 2.6 8 6.5v1H4v-1z"/></svg>`;
   btn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
