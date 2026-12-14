@@ -62,10 +62,14 @@
 //   the gap if they still touch. (Still covered on the real page.)
 // v1.6.4 — the button leaves the header row entirely: it is pinned to
 //   the viewport (position:fixed on <body>, top layer) immediately
-//   left of the moon button, and the profile block is shifted 44px
-//   left with a transform to open the gap it sits in. Repositioned on
+//   left of the moon button, and the profile block is shifted left
+//   with a transform to open the gap it sits in. Repositioned on
 //   resize/scroll and whenever the header re-renders; hidden while the
-//   moon button is off screen.
+//   moon button is off screen. The shift is computed from the real
+//   rects: the avatar is found by geometry (the element immediately
+//   left of the moon button) and shifted exactly far enough that its
+//   right edge ends 8px left of the button, re-checked on every
+//   reposition — a fixed shift by label never moved it at all.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -789,6 +793,10 @@ function positionHeaderButton(btn) {
       btn.style.display = "none";
       return;
     }
+    // Re-check the profile shift every time we position: if the avatar
+    // has not moved far enough (or was replaced by a re-render), the
+    // button would land on top of it — as it did in v1.6.4.
+    shiftProfileAside();
     btn.style.display = "inline-flex";
     btn.style.top = `${Math.round(rect.top + (rect.height - 36) / 2)}px`;
     btn.style.left = `${Math.round(rect.left - 44)}px`;
@@ -797,33 +805,66 @@ function positionHeaderButton(btn) {
   }
 }
 
-// Move the profile out of the button's way. The avatar is the
-// "Log out" button (black circle) right before the moon button; its
-// parent is normally the profile block (name + ID + avatar). Shift
-// that block 44px left so a button-sized gap opens between the avatar
-// and the moon — margins inside the header row never achieved this
-// (v1.6.3), a transform does. If the parent is the whole header row
-// (too wide to be the profile block), shift the avatar alone. Marked
-// so a re-render never stacks the shift twice on the same element.
-function shiftProfileAside() {
-  let avatar = null;
+// Move the profile out of the button's way, by exactly the amount the
+// gap is short. v1.6.4 shifted a fixed 44px by looking for an element
+// labelled "Log out" — on the real page the avatar carries no such
+// label, so nothing moved and the button landed on top of the avatar,
+// overlapping it by ~27px. Now the avatar is found by geometry: the
+// element sitting immediately left of the moon button, at the same
+// height. The shift is computed from the real rects — the avatar's
+// right edge must end up 8px left of the button's left edge — so it
+// adapts to whatever the gap actually is instead of assuming 44px.
+function findAvatarLeftOf(anchor) {
+  const aRect = anchor.getBoundingClientRect();
+  if (!aRect || aRect.width === 0) return null;
+  let best = null;
+  let bestGap = Infinity;
   walkElements(document, (el) => {
-    if (!avatar && labelOf(el).includes("log out")) avatar = clickableAncestor(el) || el;
+    try {
+      if (el.id === HEADER_BTN_ID) return;
+      const r = el.getBoundingClientRect();
+      if (!r || r.width === 0 || r.height < 24 || r.height > 60) return;
+      if (Math.abs(r.top - aRect.top) > 12) return;
+      const gap = aRect.left - r.right;
+      if (gap < -5 || gap > 120) return;
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = el;
+      }
+    } catch (_) {
+      /* element without a rect — skip it */
+    }
   });
+  return best;
+}
+
+function shiftProfileAside() {
+  const anchor = findThemeButton() || findFallbackAnchor();
+  if (!anchor) return;
+  const avatar = findAvatarLeftOf(anchor);
   if (!avatar || !avatar.style) return;
+  const aRect = anchor.getBoundingClientRect();
   let target = avatar;
   const parent = avatar.parentElement;
   if (parent && parent.style) {
     try {
       const r = parent.getBoundingClientRect();
-      if (r.width >= 60 && r.width <= 420 && r.height > 0 && r.height <= 120) target = parent;
+      const avatarRect = avatar.getBoundingClientRect();
+      if (r.width >= 60 && r.width <= 420 && r.height > 0 && r.height <= 120 && Math.abs(r.right - avatarRect.right) <= 30) {
+        target = parent;
+      }
     } catch (_) {
       /* keep the avatar as the target */
     }
   }
-  if (target.dataset.sncShifted) return;
-  target.dataset.sncShifted = "1";
-  target.style.transform = "translateX(-44px)";
+  const tRect = target.getBoundingClientRect();
+  // Button's left edge is anchor.left - 44; the profile must end 8px
+  // before that. Anything less and the button covers the avatar.
+  const shiftPx = Math.max(0, Math.ceil(tRect.right - (aRect.left - 52)));
+  if (shiftPx === 0) return;
+  if (target.dataset.sncShiftPx === String(shiftPx)) return;
+  target.dataset.sncShiftPx = String(shiftPx);
+  target.style.transform = `translateX(${-shiftPx}px)`;
 }
 
 // Apply a set of rules to the whole page (main document + frames),

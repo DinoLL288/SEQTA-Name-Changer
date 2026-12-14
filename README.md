@@ -108,9 +108,12 @@ re-check that widens the gap if they still touch. (Still covered.)
 
 v1.6.4 — The button leaves the header row entirely. Inserting it into
 BetterSEQTA+'s header never got it any space, so it is now pinned to
-the screen immediately left of the moon button, and the profile block
-is shifted left to open the gap it sits in. It follows the moon button
-on resize/scroll and hides while the header is off screen.
+the screen immediately left of the moon button. The profile shift is
+computed from the real positions: the avatar is found by where it
+sits (right next to the moon button) and shifted exactly far enough
+that its right edge ends 8px left of the button, re-checked every
+time the button is repositioned. It follows the moon button on
+resize/scroll and hides while the header is off screen.
 
 ## Install (load unpacked)
 
