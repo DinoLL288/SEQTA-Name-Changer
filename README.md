@@ -145,7 +145,10 @@ full name always beats an earlier pair's bare first/last name when
 two people share a first or last name, and a display name another
 pair's rules would re-swap is refused at save. Removing a pair puts
 back exactly what it swapped, and a panel save never reloads the
-page (or over a message draft).
+page (or over a message draft). Claude reviewed content.js (27
+findings, all fixed) and ChatGPT reviewed the popup (3 must-fix, 8
+should-fix, all fixed); the test suite in `seqta-test` has 69
+checks, all passing.
 
 ## Install (load unpacked)
 

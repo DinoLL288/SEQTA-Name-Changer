@@ -131,12 +131,14 @@ function pairRow(original, display, first) {
   origInput.type = "text";
   origInput.className = "pair-original";
   origInput.placeholder = "Their name as SEQTA shows it";
+  origInput.setAttribute("aria-label", "Their name as SEQTA shows it");
   origInput.autocomplete = "off";
   origInput.value = original || "";
   const dispInput = document.createElement("input");
   dispInput.type = "text";
   dispInput.className = "pair-display";
   dispInput.placeholder = "Show them as";
+  dispInput.setAttribute("aria-label", "Show them as");
   dispInput.autocomplete = "off";
   dispInput.value = display || "";
   if (first) {
@@ -152,6 +154,13 @@ function pairRow(original, display, first) {
     row.remove();
     // Always leave one blank row, so the list never looks empty.
     if (!pairsEl.querySelector(".pair-original")) addPairRow("", "", false);
+    // The legacy ids live on the FIRST extra row: if that row was the
+    // one removed, hand them to the new first row.
+    const firstRow = pairsEl.querySelector(".pair-row");
+    if (firstRow) {
+      firstRow.querySelector(".pair-original").id = "extraOriginal";
+      firstRow.querySelector(".pair-display").id = "extraDisplay";
+    }
   });
   row.append(origInput, dispInput, removeBtn);
   return row;
@@ -191,20 +200,16 @@ async function load() {
     : "Open SEQTA first — your name is detected from the page.";
 }
 
-function reloadSeqtaTabs() {
-  // Re-render SEQTA so the new name applies (or the real name comes back).
-  chrome.tabs.query({ url: ["https://*.seqta.com.au/*", "https://*.edu.au/*"] }, (tabs) => {
-    for (const tab of tabs) chrome.tabs.reload(tab.id);
-  });
-}
-
 document.getElementById("addPair").addEventListener("click", () => addPairRow("", "", false));
 
 document.getElementById("save").addEventListener("click", async () => {
   const displayName = displayEl.value.trim();
   const originalName = originalEl.value.trim();
   const extraRows = readPairRows();
-  if (enabledEl.checked && !displayName && !extraRows.some((r) => r.display)) {
+  // "Show me as" is the point of the changer: an enabled changer with
+  // a blank personal name is almost certainly a mistake, even when
+  // another person's display name is filled in.
+  if (enabledEl.checked && !displayName) {
     statusEl.textContent = "Type a name in “Show me as” first.";
     statusEl.style.color = "#f87171";
     return;
@@ -232,6 +237,7 @@ document.getElementById("save").addEventListener("click", async () => {
   // Row 1 is always your own name, even with a blank display name,
   // so storedPairs()[0] stays you after every save.
   const pairs = [{ original: originalName, display: displayName }, ...extraRows];
+  const oldSettings = { ...settings };
   settings = {
     ...settings,
     displayName,
@@ -244,8 +250,10 @@ document.getElementById("save").addEventListener("click", async () => {
   try {
     await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
   } catch (_) {
-    // A failed save must say so — "Done" on a dropped save would lose
-    // the user's names silently.
+    // A failed save must say so — and leave the in-memory settings
+    // as they were, or the popup keeps acting on names that were
+    // never saved.
+    settings = oldSettings;
     statusEl.style.color = "#f87171";
     statusEl.textContent = "Couldn't save — too many names, or storage is full.";
     return;
@@ -254,20 +262,25 @@ document.getElementById("save").addEventListener("click", async () => {
   statusEl.textContent = settings.enabled
     ? "Done — SEQTA will now show the new name(s), including in DMs."
     : "Saved — changer is off, real names are showing.";
-  reloadSeqtaTabs();
 });
 
 document.getElementById("reset").addEventListener("click", async () => {
   // Keep the rows (and their real names) so they can be filled in
   // again, just with the display names cleared — including a row
-  // that only has a real name so far. Row 1 keeps only the typed
+  // that only has a real name so far. Read them from the popup as it
+  // stands, not from storage: a name typed in but not saved yet
+  // would otherwise vanish on reset. Row 1 keeps only the typed
   // override — a detected name is never baked in.
-  const kept = [{ original: storedPairs(settings)[0].original, display: "" }];
-  for (const p of storedPairs(settings).slice(1)) {
-    kept.push({ original: p.original, display: "" });
+  const currentOriginal = originalEl.value.trim();
+  const currentRows = readPairRows();
+  const kept = [{ original: currentOriginal || storedPairs(settings)[0].original, display: "" }];
+  for (const r of currentRows) {
+    kept.push({ original: r.original, display: "" });
   }
-  // The legacy mirror fields stay in step with pairs[1], as on save.
-  settings = { ...settings, displayName: "", extraOriginal: kept[1] ? kept[1].original : "", extraDisplay: "", pairs: kept, enabled: false };
+  // The legacy mirror fields stay in step with pairs, as on save —
+  // including originalName, which reset used to leave untouched.
+  const oldSettings = { ...settings };
+  settings = { ...settings, displayName: "", originalName: kept[0].original, extraOriginal: kept[1] ? kept[1].original : "", extraDisplay: "", pairs: kept, enabled: false };
   displayEl.value = "";
   enabledEl.checked = false;
   pairsEl.innerHTML = "";
@@ -276,13 +289,16 @@ document.getElementById("reset").addEventListener("click", async () => {
   try {
     await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
   } catch (_) {
+    // Roll the whole reset back — settings and popup — or the user is
+    // left looking at cleared fields for names that are still saved.
+    settings = oldSettings;
+    await load();
     statusEl.style.color = "#f87171";
     statusEl.textContent = "Couldn't save — storage is full.";
     return;
   }
   statusEl.style.color = "#4ade80";
   statusEl.textContent = "Back to real names.";
-  reloadSeqtaTabs();
 });
 
 load();
@@ -307,6 +323,9 @@ try {
 versionEl.textContent = currentVersion ? `You're on v${currentVersion}` : "";
 
 function compareVersions(a, b) {
+  // Numeric components only: prerelease tags ("1.7.0-beta") compare
+  // equal to their release. We never publish prereleases, so release
+  // tags must stay stable numeric versions.
   const pa = String(a).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
   const pb = String(b).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -318,19 +337,26 @@ function compareVersions(a, b) {
 
 async function checkForUpdates() {
   updateLinkEl.style.display = "none";
+  // Clear the previous result, or a stale link sits behind the
+  // "Checking…" text.
+  updateLinkEl.textContent = "";
+  updateLinkEl.href = "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
   updateStatusEl.style.color = "#5a6b7a";
   updateStatusEl.textContent = "Checking…";
   let release;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch(RELEASES_API, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    release = await res.json();
+    try {
+      const res = await fetch(RELEASES_API, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      release = await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
   } catch (_) {
     updateStatusEl.textContent = "Couldn't check — try again when you're online.";
     return;

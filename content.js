@@ -749,6 +749,9 @@ function onPanelKeyDown(event) {
 }
 
 function compareVersions(a, b) {
+  // Numeric components only: prerelease tags ("1.7.0-beta") compare
+  // equal to their release. We never publish prereleases, so release
+  // tags must stay stable numeric versions.
   const pa = String(a).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
   const pb = String(b).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -822,7 +825,7 @@ function openPanel() {
     <div data-snc="status" style="min-height:18px;margin-top:8px;font-size:13px;color:#4ade80;text-align:center"></div>
     <div style="border-top:1px solid #2a2f3a;margin-top:8px;padding-top:10px;font-size:12px;color:#8b93a3;text-align:center">
       <span data-snc="updateStatus"></span>
-      <a data-snc="updateLink" href="#" target="_blank" rel="noopener" style="display:none;color:#7fb3ff;font-weight:700"></a>
+      <a data-snc="updateLink" href="#" target="_blank" rel="noopener noreferrer" style="display:none;color:#7fb3ff;font-weight:700"></a>
       <button data-snc="checkUpdate" style="margin-top:6px;padding:6px 10px;border:1px solid #2a2f3a;border-radius:8px;background:transparent;color:#f2f4f8;font-size:12px;font-weight:600;cursor:pointer">Check for updates</button>
     </div>`;
   document.body.appendChild(panel);
@@ -846,8 +849,8 @@ function openPanel() {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;gap:6px;margin-top:8px;align-items:center";
     row.innerHTML = `
-      <input data-snc-pair="original" type="text" placeholder="Their name as SEQTA shows it" autocomplete="off" style="${pairInputStyle}">
-      <input data-snc-pair="display" type="text" placeholder="Show them as" autocomplete="off" style="${pairInputStyle}">
+      <input data-snc-pair="original" type="text" placeholder="Their name as SEQTA shows it" autocomplete="off" aria-label="Their name as SEQTA shows it" style="${pairInputStyle}">
+      <input data-snc-pair="display" type="text" placeholder="Show them as" autocomplete="off" aria-label="Show them as" style="${pairInputStyle}">
       <button type="button" data-snc-pair="remove" title="Remove this person" style="flex:0 0 28px;width:28px;height:28px;padding:0;border:1px solid #2a2f3a;border-radius:8px;background:transparent;color:#8b93a3;font-size:16px;line-height:1;cursor:pointer">×</button>`;
     row.querySelector('[data-snc-pair="original"]').value = original || "";
     row.querySelector('[data-snc-pair="display"]').value = display || "";
@@ -883,7 +886,7 @@ function openPanel() {
     const displayName = q("displayName").value.trim();
     const originalName = q("originalName").value.trim();
     const extraRows = readPairRows();
-    if (q("enabled").checked && !displayName && !extraRows.some((r) => r.display)) {
+    if (q("enabled").checked && !displayName) {
       statusEl.style.color = "#f87171";
       statusEl.textContent = "Type a name in “Show me as” first.";
       return;
@@ -958,14 +961,19 @@ function openPanel() {
     restoreSwapped(oldSettings);
     // Keep the rows (and their real names) so they can be filled in
     // again, just with the display names cleared — including a row
-    // that only has a real name so far. Row 1 keeps only the typed
+    // that only has a real name so far. Read them from the panel as
+    // it stands, not from storage: a name typed in but not saved yet
+    // would otherwise vanish on reset. Row 1 keeps only the typed
     // override — a detected name is never baked in.
-    const kept = [{ original: storedPairs(oldSettings)[0].original, display: "" }];
-    for (const p of storedPairs(oldSettings).slice(1)) {
-      kept.push({ original: p.original, display: "" });
+    const currentOriginal = q("originalName").value.trim();
+    const currentRows = readPairRows();
+    const kept = [{ original: currentOriginal || storedPairs(oldSettings)[0].original, display: "" }];
+    for (const r of currentRows) {
+      kept.push({ original: r.original, display: "" });
     }
-    // The legacy mirror fields stay in step with pairs[1], as on save.
-    settings = { ...settings, displayName: "", extraOriginal: kept[1] ? kept[1].original : "", extraDisplay: "", pairs: kept, enabled: false };
+    // The legacy mirror fields stay in step with pairs, as on save —
+    // including originalName, which reset used to leave untouched.
+    settings = { ...settings, displayName: "", originalName: kept[0].original, extraOriginal: kept[1] ? kept[1].original : "", extraDisplay: "", pairs: kept, enabled: false };
     q("displayName").value = "";
     q("enabled").checked = false;
     pairsList.innerHTML = "";
@@ -980,7 +988,16 @@ function openPanel() {
       saved = false;
     }
     if (!saved) {
+      // Roll the whole reset back — settings, page AND panel — or the
+      // user is left looking at cleared fields for names that are
+      // still saved.
       settings = oldSettings;
+      q("displayName").value = storedPairs(oldSettings)[0].display;
+      q("originalName").value = storedPairs(oldSettings)[0].original;
+      q("enabled").checked = oldSettings.enabled !== false;
+      pairsList.innerHTML = "";
+      for (const p of storedPairs(oldSettings).slice(1)) addPairRow(p.original, p.display);
+      if (!pairsList.querySelector('[data-snc-pair="original"]')) addPairRow("", "");
       statusEl.style.color = "#f87171";
       statusEl.textContent = "Couldn't save — storage is full.";
       replaceAll();
@@ -995,6 +1012,10 @@ function openPanel() {
   const updateLinkEl = q("updateLink");
   q("checkUpdate").addEventListener("click", async () => {
     updateLinkEl.style.display = "none";
+    // Clear the previous result, or a stale link sits behind the
+    // "Checking…" text.
+    updateLinkEl.textContent = "";
+    updateLinkEl.href = "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
     updateStatusEl.textContent = "Checking…";
     let release;
     try {
