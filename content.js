@@ -1,4 +1,4 @@
-// SEQTA Name Changer — content script (v1.6.0)
+// SEQTA Name Changer — content script (v1.7.0)
 // Watches SEQTA Learn pages (including the homepage / greeting injected
 // by BetterSEQTA+, and the Messages / DM pages) and swaps every display
 // of your student name — and, optionally, a second person's name — for
@@ -70,6 +70,14 @@
 //   left of the moon button) and shifted exactly far enough that its
 //   right edge ends 8px left of the button, re-checked on every
 //   reposition — a fixed shift by label never moved it at all.
+// v1.7 — As many rename pairs as you want. The settings used to hold
+//   exactly two pairs (your name, plus one other person for DMs).
+//   Now they hold a list, settings.pairs: the popup and the header
+//   panel both have a "+ Add another person" button, each row is one
+//   person's real name and what to show instead, and rows can be
+//   removed with ×. Old installs have no pairs array; storedPairs()
+//   rebuilds it from the two legacy pairs, so saved names survive
+//   the upgrade untouched.
 
 const STORAGE_KEY = "seqtaNameChanger";
 
@@ -85,8 +93,15 @@ const DEFAULTS = {
   // Optional second pair, for DMs: someone else's name as it appears
   // in a message / thread header, and what to show instead of it.
   // e.g. extraOriginal "Charlotte Smith", extraDisplay "Charlotte Jones".
+  // v1.7 keeps these two fields as a mirror of pairs[1], so an old
+  // version of the extension (or an old install) still sees them.
   extraOriginal: "",
   extraDisplay: "",
+  // v1.7: as many pairs as you want — [{ original, display }, …].
+  // Row 1 is your own name; its original may be blank, meaning
+  // "whatever name was auto-detected from the page". Rows after that
+  // are other people. Every row needs both fields filled in to swap.
+  pairs: [],
 };
 
 let settings = { ...DEFAULTS };
@@ -115,7 +130,26 @@ function escapeRegExp(s) {
 
 function splitName(full) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
-  return { first: parts[0] || "", last: parts.length > 1 ? parts[parts.length - 1] : "" };
+  return {
+    first: parts[0] || "",
+    middle: parts.length > 2 ? parts.slice(1, -1).join(" ") : "",
+    last: parts.length > 1 ? parts[parts.length - 1] : "",
+  };
+}
+
+// Unicode-aware word boundary: \b is ASCII-only, so a name starting or
+// ending with an accented letter ("José", "Zoë") never matched. A hyphen
+// is excluded too: without it, the bare first name "Mary" would rewrite
+// "Mary-Jane" to "Batman-Jane".
+const WORD_START = "(?<![\\p{L}\\p{N}_-])";
+const WORD_END = "(?![\\p{L}\\p{N}_-])";
+function namePattern(phrase) {
+  // \s+ between words, so a double space in the saved name or a
+  // non-breaking space on the page still matches.
+  return phrase.split(/\s+/).map(escapeRegExp).join("\\s+");
+}
+function nameRegex(phrase, flags) {
+  return new RegExp(`${WORD_START}${namePattern(phrase)}${WORD_END}`, (flags || "g") + "u");
 }
 
 /** Try to spot the student's real name from the page text. */
@@ -124,31 +158,33 @@ function detectOriginalName() {
   const text = document.body ? document.body.innerText || "" : "";
   if (!text) return "";
 
-  // BetterSEQTA+ / SEQTA greetings: "Good morning, Luke", "Hello, Luke Smith",
-  // "Welcome back, Luke", "Hi Luke" — first name, optionally followed by a surname.
+  // Only the greeting is trusted. "From:" / "To:" lines and aria-labels
+  // were tried before, but on a DM page they name the OTHER person
+  // ("From: Charlotte Ho"), and any two-word Title Case label
+  // ("Class Notes") matched too — both got saved as your own name.
+  // The greeting ("Good morning, Luke", "Hello, Luke Smith",
+  // "Welcome back, Luke", "Hi Luke") is the reliable source; a
+  // hyphenated first name ("Mary-Jane") is kept whole.
+  const namePart = "[A-Z][a-z]+(?:-[A-Z][a-z]+)?";
   const greeting = text.match(
-    /(?:Good\s+(?:morning|afternoon|evening)|Hello|Hi|Hey|Welcome(?:\s+back)?)[,!]?\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
+    new RegExp(`(?:Good\\s+(?:morning|afternoon|evening)|Hello|Hi|Hey|Welcome(?:\\s+back)?)[,!]?\\s+(${namePart}(?:\\s+${namePart})?)`),
   );
   if (greeting) return greeting[1];
-
-  // "From: Luke Smith" / "To: Luke Smith" lines, as seen in Messages.
-  const fromTo = text.match(/(?:From|To|Sender):\s*([A-Z][a-z]+\s+[A-Z][a-z]+)/);
-  if (fromTo) return fromTo[1];
-
-  // Profile / header buttons often carry the full name as an aria-label or title.
-  for (const el of document.querySelectorAll("[aria-label], [title]")) {
-    const label = el.getAttribute("aria-label") || el.getAttribute("title") || "";
-    const m = label.match(/^([A-Z][a-z]+\s+[A-Z][a-z]+)$/);
-    if (m) return m[1];
-  }
   return "";
 }
 
+// First detection wins, and only the detected-name field is written:
+// writing the whole in-memory settings object overwrote newer names
+// another frame or the popup had just saved, and two frames detecting
+// different names kept overwriting each other.
 async function saveDetected(name) {
   if (!name || settings.originalName || settings.detectedName === name) return;
-  settings.detectedName = name;
   try {
-    await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+    const stored = await chrome.storage.sync.get(STORAGE_KEY);
+    const current = stored[STORAGE_KEY] || {};
+    if (current.originalName || current.detectedName) return;
+    settings.detectedName = name;
+    await chrome.storage.sync.set({ [STORAGE_KEY]: { ...current, detectedName: name } });
   } catch (_) {
     /* storage unavailable in this frame — the next frame will retry */
   }
@@ -161,71 +197,195 @@ function rulesForPair(original, display) {
 
   const o = splitName(original);
   const d = splitName(display);
+  // Each rule carries a tier. Tier 0: full-name forms. Tier 1: bare
+  // first name. Tier 2: bare last name. buildReplacements orders ALL
+  // pairs by tier, so a later pair's full name always beats an earlier
+  // pair's bare name — a shared first or last name used to be mangled
+  // by the earlier pair first ("Ben Smith" became "Ben Jones" before
+  // the "Ben Smith" -> "Max Lee" rule could run).
   const rules = [];
-
-  // Names in DM messages are typed by people, so they are often
-  // lowercase ("in regards to charlotte ho …"). Match case-insensitively
-  // and always show the display name in the case you typed it.
-  // Exception: a very short bare surname (e.g. "Ho", 2 letters) stays
-  // case-sensitive on its own, so the ordinary word "ho" in a message
-  // doesn't get swapped — the full name above is case-insensitive,
-  // so "charlotte ho" as a phrase is still caught.
-  const bareLastFlags = o.last && o.last.length >= 4 ? "gi" : "g";
-
+  const push = (phrase, replacement, flags, tier) => {
+    rules.push([nameRegex(phrase, flags), replacement, tier]);
+  };
+  // Possessive full name first: the plain full-name rule would match
+  // "Luke Smith" inside "Luke Smith's" and leave a dangling "'s".
+  push(`${original}'s`, `${display}'s`, "gi", 0);
   // Full name first, so "Luke Smith" is swapped before the bare first name.
-  rules.push([new RegExp(`\\b${escapeRegExp(original)}\\b`, "gi"), display]);
-  // Possessive full name, before the bare-name rules below.
-  rules.push([new RegExp(`\\b${escapeRegExp(original)}'s\\b`, "gi"), `${display}'s`]);
+  push(original, display, "gi", 0);
   if (o.first && o.last) {
-    // "Smith, Luke" order, as some SEQTA lists show it.
-    const reversedDisplay = d.last ? `${d.last}, ${d.first}` : display;
-    rules.push([new RegExp(`\\b${escapeRegExp(o.last)},\\s*${escapeRegExp(o.first)}\\b`, "gi"), reversedDisplay]);
+    // "Smith, Luke" order, as some SEQTA lists show it. A middle word
+    // in the display name is kept ("Mary Jane Watson" -> "Watson, Mary Jane").
+    // \s* after the comma: "Smith,Luke" with no space still matches.
+    const reversedDisplay = d.last ? `${d.last}, ${d.first}${d.middle ? " " + d.middle : ""}` : display;
+    rules.push([new RegExp(`${WORD_START}${escapeRegExp(o.last)},\\s*${escapeRegExp(o.first)}${WORD_END}`, "giu"), reversedDisplay, 0]);
     // Possessive: "Luke's" -> "Batman's"
-    rules.push([new RegExp(`\\b${escapeRegExp(o.first)}'s\\b`, "gi"), `${d.first}'s`]);
+    push(`${o.first}'s`, `${d.first}'s`, "gi", 0);
   }
-  // Bare first name, whole word only. This is what catches the
-  // BetterSEQTA+ greeting ("Good morning, Luke") when only the first
-  // name is shown. It runs after the full-name rule above.
-  if (o.first) {
-    rules.push([new RegExp(`\\b${escapeRegExp(o.first)}\\b`, "gi"), d.first]);
-  }
+  // Bare first name, whole word only — and CASE-SENSITIVE. A first name
+  // that is also an ordinary word ("Will", "Mark", "Grace", "May")
+  // must not rewrite normal prose ("I will…"). Lowercase full names
+  // are already caught by the case-insensitive full-name rule above,
+  // and this is what catches the BetterSEQTA+ greeting
+  // ("Good morning, Luke") when only the first name is shown.
+  if (o.first) push(o.first, d.first, "g", 1);
   // Bare last name on its own — the DM case: a message can mention just
   // "Smith". Use the display surname when there is one, otherwise the
   // display name itself (e.g. display "Batman" -> "Smith" becomes "Batman").
-  // This was missing in v1.0 when the display name was a single word.
+  // Case-insensitive only when the surname is long enough not to be an
+  // ordinary short word: a 3-letter-or-shorter bare surname (e.g. "Ho")
+  // stays case-sensitive on its own, so the ordinary word "ho" in a
+  // message doesn't get swapped — the full name above is
+  // case-insensitive, so "charlotte ho" as a phrase is still caught.
   if (o.last) {
-    rules.push([new RegExp(`\\b${escapeRegExp(o.last)}\\b`, bareLastFlags), d.last || d.first]);
+    rules.push([nameRegex(o.last, o.last.length >= 4 ? "gi" : "g"), d.last || d.first, 2]);
   }
   return rules;
+}
+
+// What is actually saved: the pairs list as stored, cleaned up
+// (trimmed strings). Old installs have no pairs array, so rebuild it
+// from the two legacy pairs — your own name first, then the DM pair.
+// Row 1 is always your own name, even when its display name is blank
+// (it just means "not renaming myself right now"), so the panel and
+// popup can always count on pairs[0] being you.
+function storedPairs(s) {
+  if (Array.isArray(s.pairs) && s.pairs.length) {
+    return s.pairs.map((p) => ({
+      original: (p && p.original ? String(p.original) : "").trim(),
+      display: (p && p.display ? String(p.display) : "").trim(),
+    }));
+  }
+  return [
+    { original: (s.originalName || "").trim(), display: (s.displayName || "").trim() },
+    { original: (s.extraOriginal || "").trim(), display: (s.extraDisplay || "").trim() },
+  ];
+}
+
+// The pairs that actually swap: every stored row with a display name.
+// Row 1 with no original typed means "my own name, auto-detected" —
+// use the typed override, or the name spotted on the page. A pair
+// whose original and display are the same swaps nothing, and a
+// repeated original only swaps once (the first row wins), so two rows
+// can never fight over the same name.
+function resolvePairs(s) {
+  const out = [];
+  const seen = new Set();
+  storedPairs(s).forEach((p, i) => {
+    let original = p.original;
+    const display = p.display;
+    if (!display) return;
+    if (!original && i === 0) original = (s.originalName || s.detectedName || "").trim();
+    if (!original || original.toLowerCase() === display.toLowerCase()) return;
+    const key = original.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ original, display });
+  });
+  return out;
 }
 
 function buildPairs() {
-  const pairs = [];
-  const mainOriginal = (settings.originalName || settings.detectedName || "").trim();
-  if (mainOriginal && settings.displayName.trim()) {
-    pairs.push({ original: mainOriginal, display: settings.displayName.trim() });
-  }
-  if (settings.extraOriginal.trim() && settings.extraDisplay.trim()) {
-    pairs.push({ original: settings.extraOriginal.trim(), display: settings.extraDisplay.trim() });
-  }
-  return pairs;
+  return resolvePairs(settings);
+}
+
+// A pair whose display name would itself be re-swapped by the rules
+// (its own or another pair's) can never be applied safely: "Alex" ->
+// "Alex Chen" grows to "Alex Chen Chen" on the next pass, and
+// "Ann Smith" -> "Ben Lee" is re-swapped by a pair for "Ben". Such
+// pairs are dropped from the swap; the save path warns about them
+// instead of saving a pair that mangles the page.
+function conflictingPairs(pairs) {
+  const tiered = [];
+  for (const pair of pairs) tiered.push(...rulesForPair(pair.original, pair.display));
+  tiered.sort((a, b) => a[2] - b[2]);
+  const rules = tiered.map(([re, replacement]) => [re, replacement]);
+  return pairs.filter((p) => replaceInText(p.display, rules) !== p.display);
 }
 
 function buildReplacements() {
-  const rules = [];
-  rules.push(
-    ...rulesForPair(settings.originalName || settings.detectedName, settings.displayName),
-  );
-  // Second pair last, so it cannot steal a word the main pair already owns
-  // in the same pass — and so a shared surname is swapped consistently.
-  rules.push(...rulesForPair(settings.extraOriginal, settings.extraDisplay));
-  return rules;
+  let pairs = buildPairs();
+  // Drop conflicting pairs (see above) so a bad pair stored earlier
+  // can never mangle the page, even before it is re-saved.
+  const bad = new Set(conflictingPairs(pairs).map((p) => p.original.toLowerCase()));
+  if (bad.size) pairs = pairs.filter((p) => !bad.has(p.original.toLowerCase()));
+  const tiered = [];
+  for (const pair of pairs) tiered.push(...rulesForPair(pair.original, pair.display));
+  // Global tier order (Array.sort is stable, so pairs keep their order
+  // inside a tier): every full-name rule runs before any bare-first
+  // rule, and every bare-first rule before any bare-last rule.
+  tiered.sort((a, b) => a[2] - b[2]);
+  return tiered.map(([re, replacement]) => [re, replacement]);
 }
 
 function replaceInText(text, rules) {
   let out = text;
-  for (const [re, replacement] of rules) out = out.replace(re, replacement);
+  // Function replacement: a display name containing $&, $1, $` or $$
+  // would otherwise be mangled by String.replace's $ patterns.
+  for (const [re, replacement] of rules) out = out.replace(re, () => replacement);
   return out;
+}
+
+// What the script itself has written, per text node / attribute: the
+// value before the swap, and the value after it. The reverse pass
+// restores a node only when it still says what the script wrote, so
+// real text that happens to match a display name is never touched —
+// and removing a pair un-swaps exactly what it swapped, including
+// bare-first / bare-last outputs and single-word displays, which a
+// regex reverse could never do ("Good morning, Batman" would come
+// back as the full real name instead of just the first name).
+const swappedNodes = new Map(); // Text node -> { before, after }
+const swappedAttrs = new Map(); // Element -> Map(attr -> { before, after })
+let swappedTitle = null; // { before, after } for document.title
+function recordTextSwap(node, before, after) {
+  if (before === after) return;
+  if (!swappedNodes.has(node)) swappedNodes.set(node, { before, after });
+  else swappedNodes.get(node).after = after;
+}
+function recordAttrSwap(el, attr, before, after) {
+  if (before === after) return;
+  let attrs = swappedAttrs.get(el);
+  if (!attrs) {
+    attrs = new Map();
+    swappedAttrs.set(el, attrs);
+  }
+  if (!attrs.has(attr)) attrs.set(attr, { before, after });
+  else attrs.get(attr).after = after;
+}
+
+// Put back exactly what the script swapped, nothing else. Called
+// before new settings apply (panel save/reset, storage change from
+// another tab), so the new rules run on clean text. If the changer
+// was off, the page already shows real names and there is nothing to
+// put back.
+function restoreSwapped(oldSettings) {
+  if (oldSettings && oldSettings.enabled === false) return;
+  for (const [node, rec] of [...swappedNodes.entries()]) {
+    if (!node.isConnected) {
+      swappedNodes.delete(node);
+      continue;
+    }
+    if (node.nodeValue === rec.after) {
+      node.nodeValue = rec.before;
+      swappedNodes.delete(node);
+    }
+  }
+  for (const [el, attrs] of [...swappedAttrs.entries()]) {
+    if (!el.isConnected) {
+      swappedAttrs.delete(el);
+      continue;
+    }
+    for (const [attr, rec] of [...attrs.entries()]) {
+      if (el.getAttribute(attr) === rec.after) {
+        el.setAttribute(attr, rec.before);
+        attrs.delete(attr);
+      }
+    }
+    if (!attrs.size) swappedAttrs.delete(el);
+  }
+  if (swappedTitle && document.title === swappedTitle.after) {
+    document.title = swappedTitle.before;
+    swappedTitle = null;
+  }
 }
 
 // True if this element is something Luke is typing in — a rich-text
@@ -242,18 +402,23 @@ function isEditable(el) {
   } catch (_) {
     /* property unavailable — fall through to the selector check */
   }
-  if (["TEXTAREA", "INPUT", "SELECT"].includes(el.tagName)) return true;
+  if (["TEXTAREA", "INPUT", "SELECT", "OPTION", "OPTGROUP"].includes(el.tagName)) return true;
   if (el.closest) {
     const hit = el.closest(
-      '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]',
+      '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"], select',
     );
     if (hit) return true;
   }
   return false;
 }
 
-// True if a whole document is an editable composer (designMode on,
-// e.g. a rich-text editor iframe). The script must not run there at all.
+// True if an element lives inside the extension's own panel or header
+// button: their labels must never be swapped, even when a word in them
+// happens to match a name ("Only", "Name", "Check").
+function isOwnUi(el) {
+  if (!el || !el.closest) return false;
+  return !!el.closest(`#${PANEL_ID}, #${HEADER_BTN_ID}`);
+}
 function isEditableDocument(doc) {
   if (!doc) return false;
   try {
@@ -277,7 +442,7 @@ function replaceSplitNames(root, rules, pairs) {
   const elements = Array.from(root.querySelectorAll("*")).reverse();
   for (const el of elements) {
     if (el.closest("script, style, textarea, input")) continue;
-    if (isEditable(el)) continue;
+    if (isEditable(el) || isOwnUi(el)) continue;
     const text = el.textContent || "";
     if (text.length > 600 || !text.trim()) continue;
     const lower = text.toLowerCase();
@@ -288,8 +453,8 @@ function replaceSplitNames(root, rules, pairs) {
       acceptNode(node) {
         const parent = node.parentElement;
         if (!parent) return NodeFilter.FILTER_REJECT;
-        if (isEditable(parent)) return NodeFilter.FILTER_REJECT;
-        if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT"].includes(parent.tagName)) {
+        if (isEditable(parent) || isOwnUi(parent)) return NodeFilter.FILTER_REJECT;
+        if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "OPTION", "OPTGROUP"].includes(parent.tagName)) {
           return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
@@ -301,8 +466,45 @@ function replaceSplitNames(root, rules, pairs) {
     const joined = nodes.map((n) => n.nodeValue).join("");
     const next = replaceInText(joined, rules);
     if (next === joined) continue;
-    nodes[0].nodeValue = next;
-    for (let i = 1; i < nodes.length; i++) nodes[i].nodeValue = "";
+    // Rewrite ONLY the nodes the match spans: the old code joined all
+    // of the element's text into the first node and blanked the rest,
+    // which emptied bold, italic and link text inside the bubble.
+    // Work out the span from the first difference to the last, and
+    // leave every node outside it untouched.
+    let start = 0;
+    while (start < joined.length && start < next.length && joined[start] === next[start]) start++;
+    let endOld = joined.length;
+    let endNew = next.length;
+    while (endOld > start && endNew > start && joined[endOld - 1] === next[endNew - 1]) {
+      endOld--;
+      endNew--;
+    }
+    let offset = 0;
+    for (const node of nodes) {
+      const nodeStart = offset;
+      const nodeEnd = offset + node.nodeValue.length;
+      offset = nodeEnd;
+      if (nodeEnd <= start || nodeStart >= endOld) continue;
+      const before = node.nodeValue;
+      const localStart = Math.max(0, start - nodeStart);
+      const localEnd = Math.min(before.length, endOld - nodeStart);
+      let after;
+      if (nodeStart <= start && nodeEnd >= endOld) {
+        // One node holds the whole match.
+        after = before.slice(0, localStart) + next.slice(start, endNew) + before.slice(localEnd);
+      } else if (nodeStart <= start) {
+        // First spanned node: keep its head, take the new text's head.
+        after = before.slice(0, localStart) + next.slice(start, endNew);
+      } else if (nodeEnd >= endOld) {
+        // Last spanned node: drop its head, keep its tail.
+        after = before.slice(localEnd);
+      } else {
+        // Wholly inside the match: emptied.
+        after = "";
+      }
+      recordTextSwap(node, before, after);
+      node.nodeValue = after;
+    }
   }
 }
 
@@ -312,7 +514,9 @@ function replaceSplitNames(root, rules, pairs) {
 // page also reaches into any same-origin iframe it can, swaps the names
 // there, and watches that frame for later changes. Cross-origin or
 // sandboxed frames throw on access — those rely on the injection flags.
-const observedIframes = new WeakSet();
+// Observers are keyed on the frame's DOCUMENT, not the <iframe>: if the
+// frame navigates and gets a new document, the old observer is dead.
+const observedDocs = new WeakSet();
 
 function processIframes(rules, pairs) {
   if (!document.querySelectorAll) return;
@@ -326,14 +530,16 @@ function processIframes(rules, pairs) {
     if (!doc || !doc.body) continue;
     // A composer iframe (designMode / contenteditable body) is text
     // Luke is typing to send — never touch it, even from the parent.
+    // Checked again on every write, so a composer that only becomes
+    // editable after its content loads is still protected.
     if (isEditableDocument(doc)) continue;
     try {
       replaceInRoot(doc, rules, pairs);
     } catch (_) {
       /* frame went away / is not readable — skip it */
     }
-    if (observedIframes.has(iframe)) continue;
-    observedIframes.add(iframe);
+    if (observedDocs.has(doc)) continue;
+    observedDocs.add(doc);
     try {
       iframe.addEventListener("load", () => scheduleReplace());
       new MutationObserver(() => scheduleReplace()).observe(doc.body, {
@@ -361,9 +567,10 @@ function replaceInRoot(root, rules, pairs) {
         acceptNode(node) {
           const parent = node.parentElement;
           if (!parent) return NodeFilter.FILTER_REJECT;
-          // Don't rewrite what the user is typing, or scripts/styles.
-          if (isEditable(parent)) return NodeFilter.FILTER_REJECT;
-          if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT"].includes(parent.tagName)) {
+          // Don't rewrite what the user is typing, or scripts/styles,
+          // or the extension's own panel and header button.
+          if (isEditable(parent) || isOwnUi(parent)) return NodeFilter.FILTER_REJECT;
+          if (["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "OPTION", "OPTGROUP"].includes(parent.tagName)) {
             return NodeFilter.FILTER_REJECT;
           }
           return NodeFilter.FILTER_ACCEPT;
@@ -375,7 +582,10 @@ function replaceInRoot(root, rules, pairs) {
     while (walker.nextNode()) nodes.push(walker.currentNode);
     for (const node of nodes) {
       const next = replaceInText(node.nodeValue, rules);
-      if (next !== node.nodeValue) node.nodeValue = next;
+      if (next !== node.nodeValue) {
+        recordTextSwap(node, node.nodeValue, next);
+        node.nodeValue = next;
+      }
     }
   }
 
@@ -383,15 +593,23 @@ function replaceInRoot(root, rules, pairs) {
   // e.g. title="Charlotte Smith" or aria-label="Message from Charlotte Smith".
   const query = root.querySelectorAll ? root.querySelectorAll("[title], [aria-label], [alt]") : [];
   for (const el of query) {
-    if (isEditable(el)) continue;
+    if (isEditable(el) || isOwnUi(el)) continue;
     for (const attr of ["title", "aria-label", "alt"]) {
       const value = el.getAttribute(attr);
       if (!value) continue;
       const next = replaceInText(value, rules);
-      if (next !== value) el.setAttribute(attr, next);
+      if (next !== value) {
+        recordAttrSwap(el, attr, value, next);
+        el.setAttribute(attr, next);
+      }
     }
-    // Recurse into shadow DOM (SEQTA / BetterSEQTA+ components can use it).
-    if (el.shadowRoot) replaceInRoot(el.shadowRoot, rules, pairs);
+  }
+  // Shadow roots live on any host, not just elements with a name
+  // attribute — walk every element so a shadow-DOM component is seen.
+  if (root.querySelectorAll) {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) replaceInRoot(el.shadowRoot, rules, pairs);
+    }
   }
   if (root.shadowRoot) replaceInRoot(root.shadowRoot, rules, pairs);
 
@@ -500,6 +718,16 @@ function findFallbackAnchor() {
   return found;
 }
 
+// The theme button is looked up on every reposition (scroll, resize,
+// every settle check) — cache it while it is still in the page, or
+// each event pays for several full-DOM walks.
+let cachedAnchor = null;
+function getAnchor() {
+  if (cachedAnchor && cachedAnchor.isConnected) return cachedAnchor;
+  cachedAnchor = findThemeButton() || findFallbackAnchor();
+  return cachedAnchor;
+}
+
 function closePanel() {
   const panel = document.getElementById(PANEL_ID);
   if (panel) panel.remove();
@@ -553,6 +781,11 @@ function openPanel() {
     `top:${Math.max(8, rect.bottom + 8)}px`,
     `right:${Math.max(8, window.innerWidth - rect.right)}px`,
     "width:300px",
+    // Rows are added without limit — cap the height and scroll, or
+    // Save and Reset fall off the bottom of the screen after a
+    // couple of rows on a laptop viewport.
+    "max-height:calc(100vh - 16px)",
+    "overflow-y:auto",
     "background:#0f1115",
     "color:#f2f4f8",
     "border:1px solid #2a2f3a",
@@ -577,11 +810,10 @@ function openPanel() {
     <label style="display:block;font-weight:600;margin:10px 0 4px">My real name on SEQTA</label>
     <input data-snc="originalName" type="text" placeholder="e.g. Luke Smith" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
     <div style="font-size:12px;color:#8b93a3;margin-top:3px">Usually detected automatically — only fill this in if it guesses wrong.</div>
-    <div style="font-weight:600;margin:14px 0 4px">Also replace in DMs</div>
-    <label style="display:block;font-weight:600;margin:10px 0 4px">Their name as SEQTA shows it</label>
-    <input data-snc="extraOriginal" type="text" placeholder="e.g. Charlotte Smith" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
-    <label style="display:block;font-weight:600;margin:10px 0 4px">Show them as</label>
-    <input data-snc="extraDisplay" type="text" placeholder="e.g. Charlotte Jones" autocomplete="off" style="width:100%;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box">
+    <div style="font-weight:600;margin:14px 0 4px">Other people</div>
+    <div style="font-size:12px;color:#8b93a3;margin-bottom:2px">A DM shows the <i>other</i> person's name, not yours — add them here and their name gets swapped in message threads and in the message text too. Hit + to add as many people as you want.</div>
+    <div data-snc="pairsList"></div>
+    <button data-snc="addPair" style="width:100%;margin-top:8px;padding:8px;border:1px dashed #2a2f3a;border-radius:8px;background:transparent;color:#f2f4f8;font-size:13px;font-weight:600;cursor:pointer">+ Add another person</button>
     <label style="display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:600">
       <input data-snc="enabled" type="checkbox" style="width:18px;height:18px;accent-color:#3b82f6"> Name changer on
     </label>
@@ -596,40 +828,125 @@ function openPanel() {
   document.body.appendChild(panel);
 
   const q = (name) => panel.querySelector(`[data-snc="${name}"]`);
-  q("displayName").value = settings.displayName || "";
-  q("originalName").value = settings.originalName || "";
-  q("extraOriginal").value = settings.extraOriginal || "";
-  q("extraDisplay").value = settings.extraDisplay || "";
+  // Your own name comes from the stored pairs, not the legacy fields:
+  // an install upgraded to v1.7 keeps its display name in pairs[0],
+  // while displayName stays blank.
+  const mainPair = storedPairs(settings)[0] || { original: "", display: "" };
+  q("displayName").value = mainPair.display;
+  q("originalName").value = mainPair.original;
   q("enabled").checked = settings.enabled !== false;
   const statusEl = q("status");
+  const pairsList = q("pairsList");
+  const pairInputStyle = "flex:1;min-width:0;padding:8px;border:1px solid #2a2f3a;border-radius:8px;background:#1a1e26;color:#f2f4f8;font-size:14px;box-sizing:border-box";
+  // One row per extra person: their name as SEQTA shows it, what to
+  // show instead, and a × to drop the row. Rows are added with the
+  // "+ Add another person" button, so there is no limit on how many
+  // people can be renamed.
+  function addPairRow(original, display) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:6px;margin-top:8px;align-items:center";
+    row.innerHTML = `
+      <input data-snc-pair="original" type="text" placeholder="Their name as SEQTA shows it" autocomplete="off" style="${pairInputStyle}">
+      <input data-snc-pair="display" type="text" placeholder="Show them as" autocomplete="off" style="${pairInputStyle}">
+      <button type="button" data-snc-pair="remove" title="Remove this person" style="flex:0 0 28px;width:28px;height:28px;padding:0;border:1px solid #2a2f3a;border-radius:8px;background:transparent;color:#8b93a3;font-size:16px;line-height:1;cursor:pointer">×</button>`;
+    row.querySelector('[data-snc-pair="original"]').value = original || "";
+    row.querySelector('[data-snc-pair="display"]').value = display || "";
+    row.querySelector('[data-snc-pair="remove"]').addEventListener("click", () => {
+      row.remove();
+      // Always leave one blank row, so the list never looks empty.
+      if (!pairsList.querySelector('[data-snc-pair="original"]')) addPairRow("", "");
+    });
+    pairsList.appendChild(row);
+    return row;
+  }
+  function readPairRows() {
+    const rows = [];
+    for (const row of pairsList.children) {
+      const original = row.querySelector('[data-snc-pair="original"]').value.trim();
+      const display = row.querySelector('[data-snc-pair="display"]').value.trim();
+      if (original || display) rows.push({ original, display });
+    }
+    return rows;
+  }
+  // The stored pairs, minus row 1 (your own name, above): old installs
+  // have no pairs array, so storedPairs() rebuilds them from the
+  // legacy "Also replace in DMs" fields.
+  const stored = storedPairs(settings).slice(1);
+  if (stored.length) {
+    for (const p of stored) addPairRow(p.original, p.display);
+  } else {
+    addPairRow("", "");
+  }
+  q("addPair").addEventListener("click", () => addPairRow("", ""));
 
   q("save").addEventListener("click", async () => {
     const displayName = q("displayName").value.trim();
     const originalName = q("originalName").value.trim();
-    const extraOriginal = q("extraOriginal").value.trim();
-    const extraDisplay = q("extraDisplay").value.trim();
-    if (q("enabled").checked && !displayName && !extraDisplay) {
+    const extraRows = readPairRows();
+    if (q("enabled").checked && !displayName && !extraRows.some((r) => r.display)) {
       statusEl.style.color = "#f87171";
       statusEl.textContent = "Type a name in “Show me as” first.";
       return;
     }
-    if (extraOriginal && !extraDisplay) {
+    for (const r of extraRows) {
+      if (r.display && !r.original) {
+        statusEl.style.color = "#f87171";
+        statusEl.textContent = "You filled in “Show them as” — add their real name too.";
+        return;
+      }
+    }
+    // An original-only row is inert (resolvePairs skips rows with no
+    // display), so it must not block a save — after a reset every kept
+    // row is original-only, and the user still needs to be able to
+    // type a new display name and save.
+    // A display name that another pair's rules would re-swap can never
+    // be applied safely ("Alex" -> "Alex Chen" grows on every pass),
+    // so refuse it here with the reason instead of saving a pair that
+    // mangles the page.
+    const resolved = resolvePairs({ ...settings, pairs: [{ original: originalName, display: displayName }, ...extraRows], originalName, detectedName: settings.detectedName });
+    const conflicts = conflictingPairs(resolved);
+    if (conflicts.length) {
       statusEl.style.color = "#f87171";
-      statusEl.textContent = "Add what to show them as too.";
+      statusEl.textContent = `“${conflicts[0].display}” would be changed again by another name — pick a different display name.`;
       return;
     }
-    if (extraDisplay && !extraOriginal) {
-      statusEl.style.color = "#f87171";
-      statusEl.textContent = "Add their real name above it too.";
-      return;
-    }
+    // Row 1 is always your own name, even with a blank display name,
+    // so storedPairs()[0] stays you after every save.
+    const pairs = [{ original: originalName, display: displayName }, ...extraRows];
     const oldSettings = { ...settings };
-    reverseOldNames(oldSettings);
-    settings = { ...settings, displayName, originalName, extraOriginal, extraDisplay, enabled: q("enabled").checked };
+    // Put back what the script swapped, so the new rules run on clean
+    // text instead of mangling the old display names ("Batman Chen
+    // Batman"). No page reload, so an in-progress draft is never lost.
+    restoreSwapped(oldSettings);
+    settings = {
+      ...settings,
+      displayName,
+      originalName,
+      extraOriginal: pairs[1] ? pairs[1].original : "",
+      extraDisplay: pairs[1] ? pairs[1].display : "",
+      pairs,
+      enabled: q("enabled").checked,
+    };
+    // This save came from the panel: remember exactly what was
+    // written, so the storage listener below can tell our own change
+    // apart from a change made elsewhere (a flag would be consumed by
+    // the first unrelated event, or cleared too early by its timer).
+    window.__sncLastWrite = JSON.stringify(settings);
+    let saved = true;
     try {
       await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
     } catch (_) {
-      /* storage unavailable here — the main page will pick it up */
+      // A failed save must say so — the 8KB per-item storage cap makes
+      // this likely as pairs grow, and "Saved" on a dropped save would
+      // lose the user's names silently. Roll the page back too.
+      saved = false;
+    }
+    if (!saved) {
+      settings = oldSettings;
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = "Couldn't save — too many names, or storage is full.";
+      replaceAll();
+      return;
     }
     statusEl.style.color = "#4ade80";
     statusEl.textContent = settings.enabled ? "Saved — names updated." : "Saved — changer is off.";
@@ -638,15 +955,36 @@ function openPanel() {
 
   q("reset").addEventListener("click", async () => {
     const oldSettings = { ...settings };
-    reverseOldNames(oldSettings);
-    settings = { ...settings, displayName: "", extraDisplay: "", enabled: false };
+    restoreSwapped(oldSettings);
+    // Keep the rows (and their real names) so they can be filled in
+    // again, just with the display names cleared — including a row
+    // that only has a real name so far. Row 1 keeps only the typed
+    // override — a detected name is never baked in.
+    const kept = [{ original: storedPairs(oldSettings)[0].original, display: "" }];
+    for (const p of storedPairs(oldSettings).slice(1)) {
+      kept.push({ original: p.original, display: "" });
+    }
+    // The legacy mirror fields stay in step with pairs[1], as on save.
+    settings = { ...settings, displayName: "", extraOriginal: kept[1] ? kept[1].original : "", extraDisplay: "", pairs: kept, enabled: false };
     q("displayName").value = "";
-    q("extraDisplay").value = "";
     q("enabled").checked = false;
+    pairsList.innerHTML = "";
+    for (const p of kept.slice(1)) addPairRow(p.original, "");
+    if (!pairsList.querySelector('[data-snc-pair="original"]')) addPairRow("", "");
+    // As above: this reset came from the panel, not the popup.
+    window.__sncLastWrite = JSON.stringify(settings);
+    let saved = true;
     try {
       await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
     } catch (_) {
-      /* see above */
+      saved = false;
+    }
+    if (!saved) {
+      settings = oldSettings;
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = "Couldn't save — storage is full.";
+      replaceAll();
+      return;
     }
     statusEl.style.color = "#4ade80";
     statusEl.textContent = "Back to real names.";
@@ -677,7 +1015,9 @@ function openPanel() {
     if (currentVersion && compareVersions(latest, currentVersion) > 0) {
       updateStatusEl.textContent = `v${latest} is out — you're on v${currentVersion}. `;
       updateLinkEl.textContent = `Download v${latest}`;
-      updateLinkEl.href = release.html_url || "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
+      updateLinkEl.href = release.html_url && release.html_url.startsWith("https://github.com/")
+        ? release.html_url
+        : "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
       updateLinkEl.style.display = "inline";
     } else {
       updateStatusEl.textContent = `You're on the latest version (v${currentVersion || latest}).`;
@@ -719,7 +1059,7 @@ function ensureHeaderButton() {
     positionHeaderButton(existing);
     return;
   }
-  const anchor = findThemeButton() || findFallbackAnchor();
+  const anchor = getAnchor();
   if (!anchor || !document.body) return;
   const btn = document.createElement("button");
   btn.id = HEADER_BTN_ID;
@@ -775,9 +1115,18 @@ function ensureHeaderButton() {
   positionHeaderButton(btn);
   if (!window.__sncHeaderListeners) {
     window.__sncHeaderListeners = true;
+    // Scroll fires constantly: throttle repositioning to one
+    // animation frame, or each event pays for several full-DOM
+    // getBoundingClientRect walks.
+    let repositionQueued = false;
     const reposition = () => {
-      const b = findHeaderButton();
-      if (b) positionHeaderButton(b);
+      if (repositionQueued) return;
+      repositionQueued = true;
+      requestAnimationFrame(() => {
+        repositionQueued = false;
+        const b = findHeaderButton();
+        if (b) positionHeaderButton(b);
+      });
     };
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
@@ -789,7 +1138,7 @@ function ensureHeaderButton() {
 // on screen, so it never floats over the page on its own.
 function positionHeaderButton(btn) {
   try {
-    const anchor = findThemeButton() || findFallbackAnchor();
+    const anchor = getAnchor();
     if (!anchor) {
       btn.style.display = "none";
       return;
@@ -845,7 +1194,7 @@ function findAvatarLeftOf(anchor) {
 }
 
 function shiftProfileAside() {
-  const anchor = findThemeButton() || findFallbackAnchor();
+  const anchor = getAnchor();
   if (!anchor) return;
   const avatar = findAvatarLeftOf(anchor);
   if (!avatar || !avatar.style) return;
@@ -866,11 +1215,16 @@ function shiftProfileAside() {
   const tRect = target.getBoundingClientRect();
   // Button's left edge is anchor.left - 44; the profile must end 8px
   // before that. Anything less and the button covers the avatar.
-  const shiftPx = Math.max(0, Math.ceil(tRect.right - (aRect.left - 52)));
-  if (shiftPx === 0) return;
-  if (target.dataset.sncShiftPx === String(shiftPx)) return;
-  target.dataset.sncShiftPx = String(shiftPx);
-  target.style.transform = `translateX(${-shiftPx}px)`;
+  // The rect is measured AFTER the current shift, so this is only the
+  // extra amount still needed — add it to the shift already applied,
+  // or the avatar snaps back to its unshifted spot and then forward
+  // again on the next call.
+  const extraPx = Math.max(0, Math.ceil(tRect.right - (aRect.left - 52)));
+  if (extraPx === 0) return;
+  const prevShift = parseInt(target.dataset.sncShiftPx || "0", 10) || 0;
+  const totalShift = prevShift + extraPx;
+  target.dataset.sncShiftPx = String(totalShift);
+  target.style.transform = `translateX(${-totalShift}px)`;
 }
 
 // Apply a set of rules to the whole page (main document + frames),
@@ -879,41 +1233,15 @@ function shiftProfileAside() {
 function applyRulesToPage(rules, pairs) {
   if (document.title) {
     const next = replaceInText(document.title, rules);
-    if (next !== document.title) document.title = next;
+    if (next !== document.title) {
+      if (!swappedTitle) swappedTitle = { before: document.title, after: next };
+      else swappedTitle.after = next;
+      document.title = next;
+    }
   }
   if (!document.body) return;
   replaceInRoot(document, rules, pairs);
   processIframes(rules, pairs);
-}
-
-// Before the panel applies a *new* display name, the page still shows
-// the *old* display name ("Luke Chen Ligman"). Applying the new rules
-// straight onto that would mangle it ("Batman Chen Batman"), because
-// the new rules swap its parts one by one. So first run the old rules
-// in reverse — old display name back to the real name — then apply the
-// new rules onto clean text. No page reload, so an in-progress message
-// draft is never lost.
-function reverseOldNames(oldSettings) {
-  // Only reverse the full-name phrases, never bare first/last names:
-  // reversing a bare surname ("Chen" -> "Ho") would also hit real
-  // people with that surname who were never swapped in the first place.
-  const fullPhrase = (display, original) => [
-    [new RegExp(`\\b${escapeRegExp(display.trim())}\\b`, "gi"), original.trim()],
-    [new RegExp(`\\b${escapeRegExp(display.trim())}'s\\b`, "gi"), `${original.trim()}'s`],
-  ];
-  const pairs = [];
-  const rules = [];
-  if (oldSettings.displayName && (oldSettings.originalName || oldSettings.detectedName)) {
-    const orig = oldSettings.originalName || oldSettings.detectedName;
-    pairs.push({ original: oldSettings.displayName.trim(), display: orig.trim() });
-    rules.push(...fullPhrase(oldSettings.displayName, orig));
-  }
-  if (oldSettings.extraDisplay && oldSettings.extraOriginal) {
-    pairs.push({ original: oldSettings.extraDisplay.trim(), display: oldSettings.extraOriginal.trim() });
-    rules.push(...fullPhrase(oldSettings.extraDisplay, oldSettings.extraOriginal));
-  }
-  if (!rules.length) return;
-  applyRulesToPage(rules, pairs);
 }
 
 function replaceAll() {
@@ -990,16 +1318,89 @@ async function init() {
 
   // SEQTA and BetterSEQTA+ re-render the page a lot (navigation, notices,
   // timetable changes, new DM messages arriving), so re-apply the swap
-  // whenever the DOM changes.
-  new MutationObserver(() => {
+  // whenever the DOM changes — except batches that are only typing:
+  // every keystroke in the composer fires characterData, and each one
+  // would pay for a full innerText read plus a full re-swap.
+  new MutationObserver((mutations) => {
+    const allEditable = mutations.every((m) => {
+      const target = m.target.nodeType === 3 ? m.target.parentElement : m.target;
+      return target && isEditable(target);
+    });
+    if (allEditable) return;
     if (!settings.originalName && !settings.detectedName) tryDetect();
     scheduleReplace();
     scheduleHeaderButton();
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 
+// True if the user is typing right now: a designMode document, a
+// focused editable element, or any editable element holding text.
+// Reloading over a draft loses it, so the listener applies the change
+// in place instead.
+function hasDraftInProgress() {
+  if (isEditableDocument(document)) return true;
+  if (isEditable(document.activeElement)) return true;
+  for (const el of document.querySelectorAll(
+    '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], textarea, input[type="text"], input:not([type])',
+  )) {
+    // The extension's own panel holds typed names — that is settings,
+    // not a message draft.
+    if (isOwnUi(el)) continue;
+    if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {
+      if (el.value) return true;
+    } else if (el.textContent && el.textContent.trim()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function onlyDetectedNameChanged(oldValue, newValue) {
+  if (!oldValue) return false;
+  const strip = (s) => {
+    const copy = { ...(s || {}) };
+    delete copy.detectedName;
+    return JSON.stringify(copy);
+  };
+  return strip(oldValue) === strip(newValue) && oldValue.detectedName !== newValue.detectedName;
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "sync" || !changes[STORAGE_KEY]) return;
+  const { oldValue, newValue } = changes[STORAGE_KEY];
+  if (!newValue) return;
+  // Our own write (panel save/reset): the new value is exactly what
+  // we just wrote, and the panel already applied it in place — so
+  // there is nothing to do. Matching on the value itself (not a flag)
+  // means an unrelated event can neither consume it nor be swallowed.
+  if (window.__sncLastWrite && JSON.stringify(newValue) === window.__sncLastWrite) return;
+  // Only the detected name changed (another frame spotted a name):
+  // adopt it quietly and re-apply — a reload here would be a surprise,
+  // and it can happen mid-session when a name is first detected on
+  // the Messages page.
+  if (onlyDetectedNameChanged(oldValue, newValue)) {
+    settings.detectedName = newValue.detectedName;
+    replaceAll();
+    return;
+  }
+  // Frames other than the top one never reload: a message-body frame
+  // filled by script at about:blank can come back empty after a
+  // reload. Apply in place instead, on clean text.
+  if (!isTopFrame()) {
+    restoreSwapped(oldValue);
+    settings = { ...settings, ...newValue };
+    replaceAll();
+    return;
+  }
+  // Never reload over a draft the user is typing — the composer is a
+  // contenteditable element inside the page, so the top frame still
+  // has a draft to lose on any popup save or save from another tab.
+  if (hasDraftInProgress()) {
+    restoreSwapped(oldValue);
+    settings = { ...settings, ...newValue };
+    replaceAll();
+    return;
+  }
   // The simplest reliable way to un-swap a name is a reload: the page
   // re-renders with the real name, then we swap (or not) from scratch.
   location.reload();

@@ -51,11 +51,13 @@ v1.1 fixes that:
   too, even if your chosen name is just one word.
 - The swap also covers names in `title` / `aria-label` attributes (sender
   names in message lists) and inside shadow DOM.
-- **Another person's name:** a DM shows the *other* person's name, not
-  yours, so your pair alone won't change it. Use the **Also replace in
-  DMs** section in the popup — put their name as SEQTA shows it in
-  "Their name", and what to show instead in "Show them as". That pair is
-  only stored in your browser, same as yours.
+- **Other people's names:** a DM shows the *other* person's name, not
+  yours, so your pair alone won't change it. Use the **Other people**
+  section in the popup (or the header panel) — put their name as SEQTA
+  shows it in the left box, and what to show instead in the right one.
+  Hit **+ Add another person** to rename as many people as you want;
+  × removes a row. Those names are only stored in your browser, same
+  as yours.
 
 v1.2 fixes a message like "in regards to Charlotte Ho …" slipping through:
 matching is now case-insensitive, so a name typed lowercase in a message
@@ -131,6 +133,19 @@ v1.6.5 — The person icon is now a filled white silhouette with its
 size set inline on the svg. v1.6.4's bare stroke-only svg had no class
 and no inline style, and the page's own styles collapsed it to
 nothing, so the button showed as a plain black square with no icon.
+
+v1.7.0 — Rename as many people as you want. The settings used to
+hold exactly two pairs (your name, plus one other person for DMs).
+Now they hold a list: both the popup and the header panel have a
+"+ Add another person" button, each row is one person's real name
+and what to show instead, and rows can be removed with ×. Your saved
+names carry over untouched — old installs migrate from the two
+legacy pairs automatically. Pairs apply in tiers, so a later pair's
+full name always beats an earlier pair's bare first/last name when
+two people share a first or last name, and a display name another
+pair's rules would re-swap is refused at save. Removing a pair puts
+back exactly what it swapped, and a panel save never reloads the
+page (or over a message draft).
 
 ## Install (load unpacked)
 

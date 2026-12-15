@@ -24,6 +24,10 @@
     button:hover { background: #1e40af; }
     button.secondary { background: transparent; color: #f2f4f8; border: 1px solid #2a2f3a; font-weight: 600; }
     button.secondary:hover { background: #1a1e26; }
+    .pair-row { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+    .pair-row input[type="text"] { flex: 1; min-width: 0; }
+    .pair-remove { flex: 0 0 28px; width: 28px; height: 28px; margin-top: 0; padding: 0; background: transparent; color: #8b93a3; border: 1px solid #2a2f3a; font-size: 16px; line-height: 1; }
+    .pair-remove:hover { background: #1a1e26; }
     #status { min-height: 18px; margin-top: 8px; font-size: 13px; color: #4ade80; text-align: center; }
     #detected { font-size: 12px; color: #8b93a3; margin-top: 8px; text-align: center; }
     #version { font-size: 12px; color: #8b93a3; }
@@ -51,16 +55,11 @@
     <div class="hint">Usually detected automatically from the page — only fill this in if it guesses wrong.</div>
 
     <section>
-      <h2>Also replace in DMs</h2>
-      <p>A DM shows the <i>other</i> person's name, so your name alone won't touch it. Add them here and their name gets swapped in message threads and in the message text too.</p>
+      <h2>Other people</h2>
+      <p>A DM shows the <i>other</i> person's name, so your name alone won't touch it. Add as many people as you want here — hit + to add another — and their names get swapped in message threads and in the message text too.</p>
 
-      <label for="extraOriginal">Their name as SEQTA shows it</label>
-      <input id="extraOriginal" type="text" placeholder="e.g. Charlotte Smith" autocomplete="off">
-      <div class="hint">Full name if you know it — just a last name on its own works too.</div>
-
-      <label for="extraDisplay">Show them as</label>
-      <input id="extraDisplay" type="text" placeholder="e.g. Charlotte Jones" autocomplete="off">
-      <div class="hint">Leave both of these blank if you only want your own name changed.</div>
+      <div id="extraPairs"></div>
+      <button id="addPair" class="secondary">+ Add another person</button>
     </section>
 
     <div class="row">

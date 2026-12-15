@@ -7,25 +7,184 @@ const DEFAULTS = {
   detectedName: "",
   extraOriginal: "",
   extraDisplay: "",
+  // v1.7: as many pairs as you want — [{ original, display }, …].
+  // Row 1 is your own name; rows after that are other people.
+  pairs: [],
 };
 
 const displayEl = document.getElementById("displayName");
 const originalEl = document.getElementById("originalName");
-const extraOriginalEl = document.getElementById("extraOriginal");
-const extraDisplayEl = document.getElementById("extraDisplay");
 const enabledEl = document.getElementById("enabled");
 const statusEl = document.getElementById("status");
 const detectedEl = document.getElementById("detected");
+const pairsEl = document.getElementById("extraPairs");
 
 let settings = { ...DEFAULTS };
+
+// Same pair logic as content.js (the popup is a separate page, so it
+// carries its own copy): storedPairs() is what is saved, resolvePairs()
+// is what actually gets swapped.
+function storedPairs(s) {
+  if (Array.isArray(s.pairs) && s.pairs.length) {
+    return s.pairs.map((p) => ({
+      original: (p && p.original ? String(p.original) : "").trim(),
+      display: (p && p.display ? String(p.display) : "").trim(),
+    }));
+  }
+  return [
+    { original: (s.originalName || "").trim(), display: (s.displayName || "").trim() },
+    { original: (s.extraOriginal || "").trim(), display: (s.extraDisplay || "").trim() },
+  ];
+}
+
+function resolvePairs(s) {
+  const out = [];
+  const seen = new Set();
+  storedPairs(s).forEach((p, i) => {
+    let original = p.original;
+    const display = p.display;
+    if (!display) return;
+    if (!original && i === 0) original = (s.originalName || s.detectedName || "").trim();
+    if (!original || original.toLowerCase() === display.toLowerCase()) return;
+    const key = original.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ original, display });
+  });
+  return out;
+}
+
+// Same swap-rule logic as content.js (kept in step so the save path
+// can tell a conflicting display name apart before it is saved): a
+// display name that another pair's rules would re-swap — "Alex" ->
+// "Alex Chen" growing on every pass, or "Ann Smith" -> "Ben Lee"
+// being re-swapped by a pair for "Ben" — is refused with a reason.
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function splitName(full) {
+  const parts = full.trim().split(/\s+/).filter(Boolean);
+  return {
+    first: parts[0] || "",
+    middle: parts.length > 2 ? parts.slice(1, -1).join(" ") : "",
+    last: parts.length > 1 ? parts[parts.length - 1] : "",
+  };
+}
+
+const WORD_START = "(?<![\\p{L}\\p{N}_-])";
+const WORD_END = "(?![\\p{L}\\p{N}_-])";
+function namePattern(phrase) {
+  return phrase.split(/\s+/).map(escapeRegExp).join("\\s+");
+}
+function nameRegex(phrase, flags) {
+  return new RegExp(`${WORD_START}${namePattern(phrase)}${WORD_END}`, (flags || "g") + "u");
+}
+
+function rulesForPair(original, display) {
+  original = (original || "").trim();
+  display = (display || "").trim();
+  if (!original || !display || original.toLowerCase() === display.toLowerCase()) return [];
+  const o = splitName(original);
+  const d = splitName(display);
+  const rules = [];
+  const push = (phrase, replacement, flags, tier) => {
+    rules.push([nameRegex(phrase, flags), replacement, tier]);
+  };
+  push(`${original}'s`, `${display}'s`, "gi", 0);
+  push(original, display, "gi", 0);
+  if (o.first && o.last) {
+    const reversedDisplay = d.last ? `${d.last}, ${d.first}${d.middle ? " " + d.middle : ""}` : display;
+    rules.push([new RegExp(`${WORD_START}${escapeRegExp(o.last)},\\s*${escapeRegExp(o.first)}${WORD_END}`, "giu"), reversedDisplay, 0]);
+    push(`${o.first}'s`, `${d.first}'s`, "gi", 0);
+  }
+  if (o.first) push(o.first, d.first, "g", 1);
+  if (o.last) {
+    rules.push([nameRegex(o.last, o.last.length >= 4 ? "gi" : "g"), d.last || d.first, 2]);
+  }
+  return rules;
+}
+
+function replaceInText(text, rules) {
+  let out = text;
+  for (const [re, replacement] of rules) out = out.replace(re, () => replacement);
+  return out;
+}
+
+function conflictingPairs(pairs) {
+  const tiered = [];
+  for (const pair of pairs) tiered.push(...rulesForPair(pair.original, pair.display));
+  tiered.sort((a, b) => a[2] - b[2]);
+  const rules = tiered.map(([re, replacement]) => [re, replacement]);
+  return pairs.filter((p) => replaceInText(p.display, rules) !== p.display);
+}
+
+// One row per extra person: their name as SEQTA shows it, what to show
+// instead, and a × to drop the row. The first row keeps the old
+// extraOriginal / extraDisplay ids. Rows are added with the "+ Add
+// another person" button, so there is no limit on how many people can
+// be renamed.
+function pairRow(original, display, first) {
+  const row = document.createElement("div");
+  row.className = "pair-row";
+  const origInput = document.createElement("input");
+  origInput.type = "text";
+  origInput.className = "pair-original";
+  origInput.placeholder = "Their name as SEQTA shows it";
+  origInput.autocomplete = "off";
+  origInput.value = original || "";
+  const dispInput = document.createElement("input");
+  dispInput.type = "text";
+  dispInput.className = "pair-display";
+  dispInput.placeholder = "Show them as";
+  dispInput.autocomplete = "off";
+  dispInput.value = display || "";
+  if (first) {
+    origInput.id = "extraOriginal";
+    dispInput.id = "extraDisplay";
+  }
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "pair-remove";
+  removeBtn.title = "Remove this person";
+  removeBtn.textContent = "×";
+  removeBtn.addEventListener("click", () => {
+    row.remove();
+    // Always leave one blank row, so the list never looks empty.
+    if (!pairsEl.querySelector(".pair-original")) addPairRow("", "", false);
+  });
+  row.append(origInput, dispInput, removeBtn);
+  return row;
+}
+
+function addPairRow(original, display, first) {
+  const row = pairRow(original, display, first);
+  pairsEl.appendChild(row);
+  return row;
+}
+
+function readPairRows() {
+  const rows = [];
+  for (const row of pairsEl.querySelectorAll(".pair-row")) {
+    const original = row.querySelector(".pair-original").value.trim();
+    const display = row.querySelector(".pair-display").value.trim();
+    if (original || display) rows.push({ original, display });
+  }
+  return rows;
+}
 
 async function load() {
   const stored = await chrome.storage.sync.get(STORAGE_KEY);
   settings = { ...DEFAULTS, ...(stored[STORAGE_KEY] || {}) };
-  displayEl.value = settings.displayName;
-  originalEl.value = settings.originalName;
-  extraOriginalEl.value = settings.extraOriginal;
-  extraDisplayEl.value = settings.extraDisplay;
+  const pairs = storedPairs(settings);
+  displayEl.value = pairs[0] ? pairs[0].display : settings.displayName;
+  originalEl.value = pairs[0] ? pairs[0].original : settings.originalName;
+  const extra = pairs.slice(1);
+  if (extra.length) {
+    extra.forEach((p, i) => addPairRow(p.original, p.display, i === 0));
+  } else {
+    addPairRow("", "", true);
+  }
   enabledEl.checked = settings.enabled;
   detectedEl.textContent = settings.detectedName
     ? `Detected on SEQTA: ${settings.detectedName}`
@@ -39,35 +198,58 @@ function reloadSeqtaTabs() {
   });
 }
 
+document.getElementById("addPair").addEventListener("click", () => addPairRow("", "", false));
+
 document.getElementById("save").addEventListener("click", async () => {
   const displayName = displayEl.value.trim();
   const originalName = originalEl.value.trim();
-  const extraOriginal = extraOriginalEl.value.trim();
-  const extraDisplay = extraDisplayEl.value.trim();
-  if (enabledEl.checked && !displayName && !extraDisplay) {
+  const extraRows = readPairRows();
+  if (enabledEl.checked && !displayName && !extraRows.some((r) => r.display)) {
     statusEl.textContent = "Type a name in “Show me as” first.";
     statusEl.style.color = "#f87171";
     return;
   }
-  if (extraOriginal && !extraDisplay) {
-    statusEl.textContent = "You filled in a second name — add what to show them as too.";
+  for (const r of extraRows) {
+    if (r.display && !r.original) {
+      statusEl.textContent = "You filled in “Show them as” — add their real name too.";
+      statusEl.style.color = "#f87171";
+      return;
+    }
+  }
+  // An original-only row is inert (resolvePairs skips rows with no
+  // display), so it must not block a save — after a reset every kept
+  // row is original-only, and the user still needs to be able to
+  // type a new display name and save.
+  // A display name that another pair's rules would re-swap can never
+  // be applied safely, so refuse it here with the reason.
+  const resolved = resolvePairs({ ...settings, pairs: [{ original: originalName, display: displayName }, ...extraRows], originalName, detectedName: settings.detectedName });
+  const conflicts = conflictingPairs(resolved);
+  if (conflicts.length) {
+    statusEl.textContent = `“${conflicts[0].display}” would be changed again by another name — pick a different display name.`;
     statusEl.style.color = "#f87171";
     return;
   }
-  if (extraDisplay && !extraOriginal) {
-    statusEl.textContent = "You filled in “Show them as” — add their real name above it too.";
-    statusEl.style.color = "#f87171";
-    return;
-  }
+  // Row 1 is always your own name, even with a blank display name,
+  // so storedPairs()[0] stays you after every save.
+  const pairs = [{ original: originalName, display: displayName }, ...extraRows];
   settings = {
     ...settings,
     displayName,
     originalName,
-    extraOriginal,
-    extraDisplay,
+    extraOriginal: pairs[1] ? pairs[1].original : "",
+    extraDisplay: pairs[1] ? pairs[1].display : "",
+    pairs,
     enabled: enabledEl.checked,
   };
-  await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+  try {
+    await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+  } catch (_) {
+    // A failed save must say so — "Done" on a dropped save would lose
+    // the user's names silently.
+    statusEl.style.color = "#f87171";
+    statusEl.textContent = "Couldn't save — too many names, or storage is full.";
+    return;
+  }
   statusEl.style.color = "#4ade80";
   statusEl.textContent = settings.enabled
     ? "Done — SEQTA will now show the new name(s), including in DMs."
@@ -76,11 +258,28 @@ document.getElementById("save").addEventListener("click", async () => {
 });
 
 document.getElementById("reset").addEventListener("click", async () => {
-  settings = { ...settings, displayName: "", extraDisplay: "", enabled: false };
+  // Keep the rows (and their real names) so they can be filled in
+  // again, just with the display names cleared — including a row
+  // that only has a real name so far. Row 1 keeps only the typed
+  // override — a detected name is never baked in.
+  const kept = [{ original: storedPairs(settings)[0].original, display: "" }];
+  for (const p of storedPairs(settings).slice(1)) {
+    kept.push({ original: p.original, display: "" });
+  }
+  // The legacy mirror fields stay in step with pairs[1], as on save.
+  settings = { ...settings, displayName: "", extraOriginal: kept[1] ? kept[1].original : "", extraDisplay: "", pairs: kept, enabled: false };
   displayEl.value = "";
-  extraDisplayEl.value = "";
   enabledEl.checked = false;
-  await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+  pairsEl.innerHTML = "";
+  kept.slice(1).forEach((p, i) => addPairRow(p.original, "", i === 0));
+  if (!pairsEl.querySelector(".pair-original")) addPairRow("", "", true);
+  try {
+    await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+  } catch (_) {
+    statusEl.style.color = "#f87171";
+    statusEl.textContent = "Couldn't save — storage is full.";
+    return;
+  }
   statusEl.style.color = "#4ade80";
   statusEl.textContent = "Back to real names.";
   reloadSeqtaTabs();
@@ -145,7 +344,9 @@ async function checkForUpdates() {
     updateStatusEl.style.color = "#4ade80";
     updateStatusEl.textContent = `v${latest} is out — you're on v${currentVersion}.`;
     updateLinkEl.textContent = `Download v${latest}`;
-    updateLinkEl.href = release.html_url || "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
+    updateLinkEl.href = release.html_url && release.html_url.startsWith("https://github.com/")
+      ? release.html_url
+      : "https://github.com/DinoLL288/SEQTA-Name-Changer/releases/latest";
     updateLinkEl.style.display = "inline";
   } else {
     updateStatusEl.style.color = "#4ade80";
